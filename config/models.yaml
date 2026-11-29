@@ -2,41 +2,36 @@ aliases:
   raciocinio:
     min_tier: T1
     candidates:
-      - gemini_flash
-      - cerebras_llama
-      - groq_llama
-      - openrouter_llama
+    - groq_llama
+    - cerebras_llama
+    - openrouter_llama
   rapido:
     min_tier: T2
     candidates:
-      - groq_llama
-      - cerebras_llama
-      - gemini_flash
-      - openrouter_llama
+    - groq_llama
+    - cerebras_llama
+    - openrouter_llama
   local:
     min_tier: T3
     candidates:
-      - ollama_llama
-      - ollama_qwen_coder
+    - ollama_llama
+    - ollama_qwen_coder
   assistente:
     min_tier: T3
     candidates:
-      - ollama_llama
-      - ollama_qwen_coder
-      - gemini_flash
-      - groq_llama
-      - cerebras_llama
-      - openrouter_llama
+    - groq_llama
+    - ollama_llama
+    - ollama_qwen_coder
+    - cerebras_llama
+    - openrouter_llama
   jarvis:
     min_tier: T3
     candidates:
-      - ollama_llama
-      - ollama_qwen_coder
-      - gemini_flash
-      - groq_llama
-      - cerebras_llama
-      - openrouter_llama
-
+    - groq_llama
+    - ollama_llama
+    - ollama_qwen_coder
+    - cerebras_llama
+    - openrouter_llama
 providers:
   gemini_flash:
     provider: gemini
@@ -45,17 +40,19 @@ providers:
     api_key_env: GEMINI_API_KEY
     tier: T1
     data_classes:
-      - public
-    enabled: true
+    - public
+    - internal
+    enabled: false
     privacy_policy_approved: false
   groq_llama:
     provider: groq
-    model: llama-3.3-70b-versatile
+    model: openai/gpt-oss-120b
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
     tier: T1
     data_classes:
-      - public
+    - public
+    - internal
     enabled: true
     privacy_policy_approved: false
   cerebras_llama:
@@ -65,17 +62,17 @@ providers:
     api_key_env: CEREBRAS_API_KEY
     tier: T1
     data_classes:
-      - public
+    - public
     enabled: true
     privacy_policy_approved: false
   openrouter_llama:
     provider: openrouter
-    model: "meta-llama/llama-3.3-70b-instruct:free"
+    model: meta-llama/llama-3.3-70b-instruct:free
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY
     tier: T1
     data_classes:
-      - public
+    - public
     enabled: true
     privacy_policy_approved: false
   ollama_qwen_coder:
@@ -84,9 +81,9 @@ providers:
     base_url: http://127.0.0.1:11434
     tier: T3
     data_classes:
-      - public
-      - internal
-      - private
+    - public
+    - internal
+    - private
     enabled: true
   ollama_llama:
     provider: ollama
@@ -94,9 +91,9 @@ providers:
     base_url: http://127.0.0.1:11434
     tier: T3
     data_classes:
-      - public
-      - internal
-      - private
+    - public
+    - internal
+    - private
     enabled: true
     rpm_limit: 60
     rpd_limit: 1000
