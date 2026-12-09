@@ -51,11 +51,21 @@ Blue_Print_API/
 │   ├── cli.py               # Terminal interativo para o Gateway local
 │   └── ui/
 │       └── index.html       # Painel local autocontido, sem Node/npm
+├── tools/
+│   ├── guardrails.py        # Allowlist de domínios/apps e classificação de ações
+│   ├── registry.py          # Registro tipado e schemas de function calling
+│   ├── skills_config.py     # Validação da allowlist local
+│   ├── windows_actions.py   # Ações seguras de navegador, métricas e volume
+│   └── windows_automation.py # Automação Windows, allowlist e telemetria
+├── rag/
+│   ├── embeddings.py        # Embeddings locais via Ollama
+│   └── indexer.py           # Indexador CLI para ChromaDB persistido
 ├── scripts/
 │   ├── iniciar_orquestradora.bat
 │   └── iniciar_orquestradora.ps1
 ├── config/
-│   └── models.yaml          # Configuração YAML central de aliases e provedores de IA
+│   ├── models.yaml          # Configuração YAML central de aliases e provedores de IA
+│   └── skills.yaml          # Allowlist de domínios, apps e ações locais
 ├── tests/
 │   ├── test_chat.py         # Testes automatizados para endpoints de chat/completions
 │   ├── test_health.py       # Testes automatizados para checagem de saúde e segurança
@@ -149,6 +159,12 @@ Blue_Print_API/
 
    O assistente mantém as últimas 12 mensagens por sessão em `data/assistant_memory.sqlite3`, com retenção configurável de 30 dias. Fatos de longo prazo só são gravados após aprovação explícita e ficam em `.context/memory/facts.json`, diretório ignorado pelo Git. Classes de dados `private` e sessões que já contiveram dados privados usam somente o alias local e falham fechadas se Ollama não estiver elegível. Ferramentas de leitura são executadas automaticamente; gravação de fatos e criação de tarefas do Pipeline geram ações pendentes que exigem confirmação.
 
+   O chat do assistente aceita schemas de function calling do catálogo `tools/`, executa até três chamadas de ferramenta por turno e persiste respostas `role=tool` com seus `tool_call_id` no SQLite. O status transitório `EXECUTING_TOOL` pode ser consultado em `/api/assistant/status/{session_id}` e é exibido pelo HUD.
+
+   Para indexar arquivos locais em ChromaDB, instale o modelo de embeddings com `ollama pull nomic-embed-text` e execute `python -m rag.indexer --path <diretorio>`. A base fica em `data/vector_store/`, não versionada pelo Git; o indexador percorre Markdown, texto, Python e YAML, ignorando diretórios de dependências e cache. No Python 3.15, instale as dependências do lock com `python -m pip install --no-deps -r requirements-dev.lock`: o ChromaDB declara uma dependência no ONNX Runtime que não está disponível para essa versão, mas este indexador usa embeddings do Ollama e não o embedding ONNX padrão.
+
+   As ferramentas locais do Windows são limitadas por `config/skills.yaml`. `open_app` só inicia aliases configurados, sem shell; `open_url` só abre domínios allowlisted, e `search_youtube` monta uma URL de resultados codificada. `get_system_telemetry` fornece CPU, RAM, disco e bateria como tool-call e em `GET /system/telemetry`; o HUD atualiza esses indicadores a cada 15 segundos.
+
 5. **Ajuste o arquivo de configuração de modelos (`config/models.yaml`)**:
    A configuração padrão contém os aliases `raciocinio` (T1), `rapido` (T2), `local` (T3), `assistente` e `jarvis`, com candidatos Gemini, Groq, Cerebras, OpenRouter e dois modelos Ollama locais. O pool de nuvem só aceita `public`; os modelos Ollama aceitam `public`, `internal` e `private`. Para conteúdo `internal` ou `private`, selecione um alias que admita Ollama (`local`, `assistente` ou `jarvis`); uma sessão que já conteve dados `private` permanece local mesmo que uma mensagem posterior venha marcada como `public`. O roteador falha fechadamente quando não há candidato que atenda classe de dados e tier. A chave associada por `api_key_env` precisa estar preenchida no ambiente para que o candidato cloud participe do roteamento. Disponibilidade, preços e limites gratuitos dependem do fornecedor e podem mudar; a configuração não certifica nem garante cotas gratuitas.
 
@@ -170,7 +186,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 Abra `http://127.0.0.1:8000/ui` para usar o painel visual local; `/` redireciona para a mesma interface. A página é HTML/CSS/JavaScript autocontida e não requer Node/npm. O token do Gateway pode ser mantido no `localStorage` do navegador; a seção **Configurações de Chaves** salva o token e as chaves Groq/Gemini no Windows Credential Manager via `keyring`. O painel mostra apenas o estado configurado, nunca os valores. Quando o token já estiver no cofre, o HUD local pode iniciar uma sessão autenticada com cookie `HttpOnly`, `SameSite=Strict`; as APIs continuam protegidas. As variáveis de ambiente e `.env` são fallback, não são gravadas pelo aplicativo. Mantenha o servidor vinculado a loopback ao usar essa interface.
 
-No **HUD ULTRON**, o canvas central desenha anéis e ondas radiais reativos ao espectro real (`AudioContext`/`AnalyserNode`, FFT 128) do áudio reproduzido e da entrada do microfone. Speech Synthesis e repouso usam modulação visual sintética; o estado informa “AGUARDANDO COMANDO”, “ESCUTANDO VOCÊ...”, “ANALISANDO NO ROTEADOR...” ou “ULTRON FALANDO...”. **Falar com ULTRON** inicia/para a captura; **Interromper Fala** cancela imediatamente áudio MP3 ou síntese do navegador. O HUD mostra provedor, cotas, fatos aprovados e ações pendentes de confirmação.
+No **HUD ULTRON**, o canvas central desenha anéis e ondas radiais reativos ao espectro real (`AudioContext`/`AnalyserNode`, FFT 128) do áudio reproduzido e da entrada do microfone. Speech Synthesis e repouso usam modulação visual sintética; o estado informa “AGUARDANDO COMANDO”, “ESCUTANDO VOCÊ...”, “ANALISANDO NO ROTEADOR...”, “EXECUTANDO FERRAMENTA LOCAL...” ou “ULTRON FALANDO...”. **Falar com ULTRON** inicia/para a captura; **Interromper Fala** cancela imediatamente áudio MP3 ou síntese do navegador. O HUD mostra provedor, cotas, fatos aprovados e ações pendentes de confirmação.
 
 Memória de curto prazo fica em SQLite local por sessão e janela/retenção configuráveis; fatos de longo prazo só são salvos após aprovação. Ferramentas de leitura permitidas podem executar automaticamente; escrita de fatos e criação de tarefas aguardam decisão humana. O roteador alterna candidatos cloud configurados e modelos Ollama locais respeitando credenciais, cotas, cooldown, tier e classe de dados; mensagens `private` permanecem locais.
 
@@ -180,7 +196,7 @@ Execute `scripts\iniciar_orquestradora.bat` ou `scripts\iniciar_orquestradora.ps
 
 ### Terminal interativo
 
-O CLI usa o `httpx` já instalado pelo projeto e não requer Node/npm ou `rich`. Ele obtém `GATEWAY_API_KEY` do ambiente ou do `.env`, sem mostrá-la:
+O CLI usa o `httpx` já instalado pelo projeto e não requer Node/npm ou `rich`. Ele obtém `GATEWAY_API_KEY` do Windows Credential Manager e usa ambiente ou `.env` como fallback, sem mostrá-la:
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.cli

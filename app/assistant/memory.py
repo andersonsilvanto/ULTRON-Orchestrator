@@ -137,8 +137,9 @@ class AssistantMemoryStore:
             connection.execute(
                 """
                 INSERT INTO assistant_messages (
-                    session_id, role, content, data_class, timestamp, provider_used
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    session_id, role, content, data_class, timestamp, provider_used,
+                    tool_call_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     safe_message.session_id,
@@ -147,6 +148,7 @@ class AssistantMemoryStore:
                     safe_message.data_class,
                     safe_message.timestamp.astimezone(UTC).isoformat(),
                     safe_message.provider_used,
+                    safe_message.tool_call_id,
                 ),
             )
         return safe_message
@@ -161,7 +163,8 @@ class AssistantMemoryStore:
         with self._database() as connection:
             rows = connection.execute(
                 """
-                SELECT session_id, role, content, data_class, timestamp, provider_used
+                SELECT session_id, role, content, data_class, timestamp, provider_used,
+                    tool_call_id
                 FROM assistant_messages
                 WHERE session_id = ?
                 ORDER BY id DESC
@@ -179,6 +182,7 @@ class AssistantMemoryStore:
                     data_class=row[3],
                     timestamp=row[4],
                     provider_used=row[5],
+                    tool_call_id=row[6],
                 )
                 for row in rows
             ]
@@ -432,7 +436,8 @@ class AssistantMemoryStore:
                 content TEXT NOT NULL,
                 data_class TEXT NOT NULL CHECK (data_class IN ('public', 'internal', 'private')),
                 timestamp TEXT NOT NULL,
-                provider_used TEXT
+                provider_used TEXT,
+                tool_call_id TEXT
             )
             """
         )
@@ -461,6 +466,16 @@ class AssistantMemoryStore:
             ON assistant_messages(session_id, id)
             """
         )
+        message_columns = {
+            str(row[1])
+            for row in connection.execute(
+                "PRAGMA table_info(assistant_messages)"
+            )
+        }
+        if "tool_call_id" not in message_columns:
+            connection.execute(
+                "ALTER TABLE assistant_messages ADD COLUMN tool_call_id TEXT"
+            )
         expected_columns = {
             _MESSAGE_TABLE: {
                 "id",
@@ -470,6 +485,7 @@ class AssistantMemoryStore:
                 "data_class",
                 "timestamp",
                 "provider_used",
+                "tool_call_id",
             },
             _ACTION_TABLE: {
                 "action_id",

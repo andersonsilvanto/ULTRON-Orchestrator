@@ -1,4 +1,6 @@
 import json
+import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
@@ -23,6 +25,7 @@ from app.pipeline.contracts import PipelineRunResponse, TaskSpec, TaskState
 from app.pipeline.supervisor import PipelineSupervisor
 from app.quota import ProviderQuotaManager
 from app.resilience import ProviderHealthRegistry, ResilienceSettings
+from tools import windows_actions
 
 AUTH_HEADERS = {"Authorization": "Bearer assistant-test-key"}
 
@@ -217,6 +220,41 @@ def test_memory_window_and_retention_are_enforced(tmp_path: Path) -> None:
         message.content
         for message in memory.list_recent_messages("window-session")
     ] == ["second recent", "third recent"]
+
+
+def test_memory_adds_tool_call_id_column_to_existing_database(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "assistant_memory.sqlite3"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE assistant_messages (
+                id INTEGER PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                data_class TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                provider_used TEXT
+            )
+            """
+        )
+    memory = AssistantMemoryStore(database_path, allowed_root=tmp_path)
+
+    memory.add_message(
+        SessionMessage(
+            session_id="migrated-tool-session",
+            role="tool",
+            content='{"ok":true}',
+            data_class="public",
+            tool_call_id="call-migrated",
+        )
+    )
+
+    assert memory.list_recent_messages("migrated-tool-session")[0].tool_call_id == (
+        "call-migrated"
+    )
 
 
 def test_memory_facts_redact_common_secret_assignments(
@@ -415,6 +453,256 @@ def test_read_tools_execute_automatically_and_return_safe_results(
     assert response.tools_executed[2].result["project_context"] == (
         "Safe project summary."
     )
+
+
+def test_registered_tool_call_sends_registry_schemas_and_persists_call_id(
+    assistant_setup: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    open_browser = Mock(return_value=True)
+    monkeypatch.setattr(windows_actions.webbrowser, "open", open_browser)
+    adapter = Mock(
+        side_effect=[
+            _response(
+                None,
+                [_tool_call("open_url", {"url": "https://github.com/"}, 1)],
+            ),
+            _response("Opened the approved site."),
+        ]
+    )
+    service = _service(assistant_setup, adapter)
+
+    response = service.chat(
+        AssistantChatRequest(
+            session_id="registered-tool-session",
+            message="Open GitHub.",
+            alias="rapido",
+            data_class="public",
+        )
+    )
+
+    sent_tools = adapter.call_args_list[0].kwargs["tools"]
+    assert "open_url" in {item["function"]["name"] for item in sent_tools}
+    follow_up_messages = adapter.call_args_list[1].kwargs["messages"]
+    assert follow_up_messages[-2]["role"] == "assistant"
+    assert follow_up_messages[-2]["tool_calls"][0]["id"] == "call-1"
+    assert follow_up_messages[-1] == {
+        "role": "tool",
+        "tool_call_id": "call-1",
+        "content": (
+            '{"tool_name":"open_url","status":"EXECUTADA",'
+            '"result":{"opened":true}}'
+        ),
+    }
+    tool_history = [
+        item for item in response.history if item.role == "tool"
+    ]
+    assert len(tool_history) == 1
+    assert tool_history[0].tool_call_id == "call-1"
+    assert response.message == "Opened the approved site."
+    open_browser.assert_called_once_with("https://github.com/")
+
+
+def test_external_url_tool_is_blocked_for_non_public_sessions(
+    assistant_setup: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    open_browser = Mock(return_value=True)
+    monkeypatch.setattr(windows_actions.webbrowser, "open", open_browser)
+    adapter = Mock(
+        side_effect=[
+            _response(
+                None,
+                [_tool_call("open_url", {"url": "https://github.com/"}, 1)],
+            ),
+            _response("External browsing was blocked."),
+        ]
+    )
+    service = _service(assistant_setup, adapter)
+
+    response = service.chat(
+        AssistantChatRequest(
+            session_id="internal-external-url-session",
+            message="Open GitHub.",
+            alias="assistente",
+            data_class="internal",
+        )
+    )
+
+    sent_tool_names = {
+        item["function"]["name"]
+        for item in adapter.call_args_list[0].kwargs["tools"]
+    }
+    assert "open_url" not in sent_tool_names
+    assert response.tools_executed[0].status == "ERRO"
+    assert "unavailable for internal or private sessions" in (
+        response.tools_executed[0].result["message"]
+    )
+    open_browser.assert_not_called()
+
+
+def test_tool_call_loop_stops_after_three_executions(
+    assistant_setup: dict[str, object],
+) -> None:
+    adapter = Mock(
+        side_effect=[
+            _response(None, [_tool_call("get_system_datetime", {}, 1)]),
+            _response(None, [_tool_call("get_system_datetime", {}, 2)]),
+            _response(None, [_tool_call("get_system_datetime", {}, 3)]),
+            _response(None, [_tool_call("get_system_datetime", {}, 4)]),
+            _response("The tool-call limit was reached."),
+        ]
+    )
+    service = _service(assistant_setup, adapter)
+    execute_read = Mock(return_value={"time": "10:00"})
+    service.tools.execute_read = execute_read
+
+    response = service.chat(
+        AssistantChatRequest(
+            session_id="tool-call-limit-session",
+            message="Check the time repeatedly.",
+            alias="assistente",
+            data_class="internal",
+        )
+    )
+
+    assert execute_read.call_count == 3
+    assert adapter.call_count == 5
+    assert len(response.tools_executed) == 4
+    assert response.tools_executed[-1].status == "ERRO"
+    assert response.message == "The tool-call limit was reached."
+    assert "tools" not in adapter.call_args.kwargs
+
+
+def test_execution_status_endpoint_reports_tool_in_progress(
+    assistant_setup: dict[str, object],
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    service = _service(
+        assistant_setup,
+        Mock(
+            side_effect=[
+                _response(None, [_tool_call("get_system_datetime", {}, 1)]),
+                _response("Done."),
+            ]
+        ),
+    )
+
+    def wait_for_tool(
+        name: str,
+        arguments: dict[str, object],
+        *,
+        data_class: str,
+    ) -> dict[str, str]:
+        del name, arguments, data_class
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("The test did not release the tool.")
+        return {"result": "complete"}
+
+    service.tools.execute_read = wait_for_tool
+    app.dependency_overrides[get_assistant_service] = lambda: service
+    client = TestClient(app)
+    worker = threading.Thread(
+        target=service.chat,
+        args=(
+            AssistantChatRequest(
+                session_id="tool-status-session",
+                message="Run a local tool.",
+                alias="assistente",
+                data_class="internal",
+            ),
+        ),
+    )
+    try:
+        worker.start()
+        assert started.wait(timeout=5)
+        status_response = client.get(
+            "/api/assistant/status/tool-status-session",
+            headers=AUTH_HEADERS,
+        )
+    finally:
+        release.set()
+        worker.join(timeout=5)
+        app.dependency_overrides.pop(get_assistant_service, None)
+
+    assert not worker.is_alive()
+    assert status_response.status_code == 200
+    assert status_response.json() == {
+        "session_id": "tool-status-session",
+        "status": "EXECUTING_TOOL",
+        "tool_name": "get_system_datetime",
+    }
+    assert service.get_execution_status("tool-status-session").status == "IDLE"
+
+
+def test_execution_status_reports_searching_local_memory(
+    assistant_setup: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    adapter = Mock(
+        side_effect=[
+            _response(
+                None,
+                [_tool_call("search_local_knowledge", {"query": "architecture"}, 1)],
+            ),
+            _response("The local project uses a modular architecture."),
+        ]
+    )
+    service = _service(assistant_setup, adapter)
+
+    def wait_for_search(
+        name: str,
+        arguments: dict[str, object],
+    ) -> dict[str, object]:
+        assert name == "search_local_knowledge"
+        assert arguments == {"query": "architecture"}
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("The test did not release the local search.")
+        return {
+            "status": "success",
+            "output": [
+                {
+                    "text": "The local project uses a modular architecture.",
+                    "source_path": "README.md",
+                }
+            ],
+            "error": None,
+        }
+
+    monkeypatch.setattr("app.assistant.service.execute_tool", wait_for_search)
+    worker = threading.Thread(
+        target=service.chat,
+        args=(
+            AssistantChatRequest(
+                session_id="search-memory-status-session",
+                message="How is the local project architecture structured?",
+                alias="assistente",
+                data_class="internal",
+            ),
+        ),
+    )
+    try:
+        worker.start()
+        assert started.wait(timeout=5)
+        assert (
+            service.get_execution_status("search-memory-status-session").status
+            == "SEARCHING_MEMORY"
+        )
+    finally:
+        release.set()
+        worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert (
+        "search_local_knowledge before answering"
+        in adapter.call_args_list[0].kwargs["messages"][0]["content"]
+    )
+    assert service.get_execution_status("search-memory-status-session").status == "IDLE"
 
 
 def test_memory_write_waits_for_explicit_http_confirmation(

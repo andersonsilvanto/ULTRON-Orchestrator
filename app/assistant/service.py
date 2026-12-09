@@ -1,5 +1,7 @@
 import json
+import threading
 from collections.abc import Callable
+from importlib import import_module
 from typing import Any
 
 import litellm
@@ -10,6 +12,7 @@ from app.assistant.contracts import (
     AssistantActionConfirmationResponse,
     AssistantChatRequest,
     AssistantChatResponse,
+    AssistantExecutionStatus,
     AssistantSessionResponse,
     AssistantToolResult,
     MemoryFact,
@@ -26,7 +29,7 @@ from app.assistant.memory import (
 )
 from app.assistant.tools import AssistantToolError, AssistantTools
 from app.gateway import invoke_gateway_candidates, prepare_gateway_candidates
-from app.models_config import DataClass, ModelsConfig
+from app.models_config import DataClass, ModelsConfig, provider_api_key
 from app.pipeline.contracts import PipelineRunResponse, TaskSpec
 from app.pipeline.supervisor import PipelineSupervisor
 from app.quota import ProviderQuotaManager, QuotaExceededError
@@ -35,6 +38,7 @@ from app.resilience import (
     ProviderHealthRegistry,
     sanitized_provider_error_code,
 )
+from tools.registry import execute_tool, get_tool_schemas
 
 _DATA_CLASS_RANK: dict[DataClass, int] = {
     "public": 0,
@@ -47,6 +51,12 @@ _READ_TOOLS = {
     "get_project_context",
 }
 _ACTION_TOOLS = {"save_memory_fact", "create_pipeline_task"}
+_MAX_TOOL_CALLS_PER_TURN = 3
+_EXECUTION_STATUS_LOCK = threading.Lock()
+_EXECUTION_STATUSES: dict[str, tuple[str, str | None]] = {}
+import_module("tools.windows_actions")
+import_module("tools.windows_automation")
+import_module("rag.retriever")
 _SYSTEM_PROMPT = (
     "You are ULTRON, an analytical, objective and proactive multi-agent "
     "orchestrator and technical personal assistant. You are strictly subordinate "
@@ -57,7 +67,13 @@ _SYSTEM_PROMPT = (
     "tools may be called automatically. save_memory_fact and create_pipeline_task "
     "only create pending actions: never claim they were completed and never "
     "perform them without explicit human confirmation. Never execute commands, "
-    "modify files, or claim to have done so."
+    "modify files, or claim to have done so. Whenever the user asks about the "
+    "architecture, code, notes, or configuration of local projects, call "
+    "search_local_knowledge before answering and cite each returned source_path. "
+    "Only launch a local application through open_app when the user explicitly "
+    "requests an allowlisted app alias; never invent or pass a command. "
+    "If there are no matching passages, say that the local index did not return "
+    "relevant information instead of inventing project details."
 )
 
 
@@ -97,6 +113,37 @@ class AssistantService:
         )
 
     def chat(self, request: AssistantChatRequest) -> AssistantChatResponse:
+        self._set_execution_status(request.session_id, "PROCESSING")
+        try:
+            return self._chat_turn(request)
+        finally:
+            self._set_execution_status(request.session_id, "IDLE")
+
+    def get_execution_status(self, session_id: str) -> AssistantExecutionStatus:
+        with _EXECUTION_STATUS_LOCK:
+            current_status, tool_name = _EXECUTION_STATUSES.get(
+                session_id,
+                ("IDLE", None),
+            )
+        return AssistantExecutionStatus(
+            session_id=session_id,
+            status=current_status,
+            tool_name=tool_name,
+        )
+
+    def _set_execution_status(
+        self,
+        session_id: str,
+        status_value: str,
+        tool_name: str | None = None,
+    ) -> None:
+        with _EXECUTION_STATUS_LOCK:
+            if status_value == "IDLE":
+                _EXECUTION_STATUSES.pop(session_id, None)
+            else:
+                _EXECUTION_STATUSES[session_id] = (status_value, tool_name)
+
+    def _chat_turn(self, request: AssistantChatRequest) -> AssistantChatResponse:
         self.memory_store.purge_expired()
         if request.alias not in self.config.aliases:
             raise HTTPException(
@@ -134,42 +181,105 @@ class AssistantService:
         facts = self._relevant_facts(effective_data_class)
         messages = self._build_messages(history, facts)
 
-        first_result = self._complete(
+        result = self._complete(
             effective_alias,
             effective_data_class,
             messages,
             tool_choice="auto",
         )
-        tool_calls = _read(first_result.message, "tool_calls", []) or []
         tool_results: list[AssistantToolResult] = []
         pending_actions: list[PendingAction] = []
-        if tool_calls:
+        tool_call_count = 0
+        while True:
+            tool_calls = _read(result.message, "tool_calls", []) or []
+            if not tool_calls:
+                final_result = result
+                break
+            if not isinstance(tool_calls, list):
+                raise AssistantServiceError(
+                    "The assistant provider returned invalid tool calls.",
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                )
+
+            if tool_call_count >= _MAX_TOOL_CALLS_PER_TURN:
+                safe_calls, tool_messages = self._reject_tool_calls(
+                    tool_calls,
+                    effective_data_class,
+                    result.provider_used,
+                    tool_results,
+                    request.session_id,
+                    "The maximum number of tool calls for this turn was reached.",
+                    start_index=tool_call_count,
+                )
+                messages.extend(
+                    [
+                        {
+                            "role": "assistant",
+                            "content": _read(result.message, "content"),
+                            "tool_calls": safe_calls,
+                        },
+                        *tool_messages,
+                    ]
+                )
+                final_result = self._complete(
+                    effective_alias,
+                    effective_data_class,
+                    messages,
+                    tool_choice="none",
+                    include_tools=False,
+                )
+                if _read(final_result.message, "tool_calls", []):
+                    raise AssistantServiceError(
+                        "The assistant provider did not stop requesting tools.",
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                    )
+                break
+
+            remaining_calls = _MAX_TOOL_CALLS_PER_TURN - tool_call_count
+            executable_calls = tool_calls[:remaining_calls]
+            rejected_calls = tool_calls[remaining_calls:]
             safe_tool_calls, tool_messages = self._run_tool_calls(
-                tool_calls,
+                executable_calls,
                 effective_data_class,
-                first_result.provider_used,
+                result.provider_used,
                 pending_actions,
                 tool_results,
                 request.session_id,
+                start_index=tool_call_count,
             )
-            assistant_call_message = {
-                "role": "assistant",
-                "content": _read(first_result.message, "content"),
-                "tool_calls": safe_tool_calls,
-            }
-            messages = [
-                *messages,
-                assistant_call_message,
-                *tool_messages,
-            ]
-            final_result = self._complete(
+            tool_call_count += len(executable_calls)
+            if rejected_calls:
+                rejected_safe_calls, rejected_tool_messages = self._reject_tool_calls(
+                    rejected_calls,
+                    effective_data_class,
+                    result.provider_used,
+                    tool_results,
+                    request.session_id,
+                    "The maximum number of tool calls for this turn was reached.",
+                    start_index=tool_call_count,
+                )
+                safe_tool_calls.extend(rejected_safe_calls)
+                tool_messages.extend(rejected_tool_messages)
+            messages.extend(
+                [
+                    {
+                        "role": "assistant",
+                        "content": _read(result.message, "content"),
+                        "tool_calls": safe_tool_calls,
+                    },
+                    *tool_messages,
+                ]
+            )
+            result = self._complete(
                 effective_alias,
                 effective_data_class,
                 messages,
-                tool_choice="none",
+                tool_choice=(
+                    "none"
+                    if tool_call_count >= _MAX_TOOL_CALLS_PER_TURN
+                    else "auto"
+                ),
             )
-        else:
-            final_result = first_result
 
         answer = _read(final_result.message, "content")
         if not isinstance(answer, str):
@@ -297,7 +407,8 @@ class AssistantService:
         data_class: DataClass,
         messages: list[dict[str, Any]],
         *,
-        tool_choice: str,
+        tool_choice: str | None,
+        include_tools: bool = True,
     ) -> "_AssistantCompletion":
         try:
             candidates = prepare_gateway_candidates(
@@ -319,22 +430,46 @@ class AssistantService:
             ) from exc
 
         try:
-            result = invoke_gateway_candidates(
-                candidates,
-                lambda candidate: self.completion_adapter(
-                    model=_provider_model(
+            tool_options: dict[str, Any] = {}
+            if include_tools:
+                tool_definitions = self.tools.definitions()
+                existing_names = {
+                    item["function"]["name"] for item in tool_definitions
+                }
+                tool_definitions.extend(
+                    schema
+                    for schema in get_tool_schemas()
+                    if schema["function"]["name"] not in existing_names
+                    and not (
+                        data_class != "public"
+                        and schema["function"]["name"] == "open_url"
+                    )
+                )
+                tool_options = {
+                    "tools": tool_definitions,
+                    "tool_choice": tool_choice or "auto",
+                }
+            def complete(candidate: Any) -> Any:
+                provider = self.config.providers[candidate.name]
+                options: dict[str, Any] = {
+                    "model": _provider_model(
                         candidate.target.provider,
                         candidate.target.model,
                     ),
-                    messages=messages,
-                    api_base=candidate.target.base_url,
-                    stream=False,
-                    max_tokens=self.config.providers[
-                        candidate.name
-                    ].max_tokens_per_request,
-                    tools=self.tools.definitions(),
-                    tool_choice=tool_choice,
-                ),
+                    "messages": messages,
+                    "api_base": candidate.target.base_url,
+                    "stream": False,
+                    "max_tokens": provider.max_tokens_per_request,
+                    **tool_options,
+                }
+                api_key = provider_api_key(provider)
+                if api_key is not None:
+                    options["api_key"] = api_key
+                return self.completion_adapter(**options)
+
+            result = invoke_gateway_candidates(
+                candidates,
+                complete,
                 self.config,
                 self.health,
                 self.quota_manager,
@@ -379,10 +514,18 @@ class AssistantService:
         pending_actions: list[PendingAction],
         tool_results: list[AssistantToolResult],
         session_id: str,
+        *,
+        start_index: int = 0,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         safe_calls: list[dict[str, Any]] = []
         tool_messages: list[dict[str, Any]] = []
-        for index, call in enumerate(tool_calls):
+        for index, call in enumerate(tool_calls, start=start_index):
+            requested_name = _read(_read(call, "function", {}), "name")
+            self._set_execution_status(
+                session_id,
+                "EXECUTING_TOOL",
+                requested_name if isinstance(requested_name, str) else None,
+            )
             call_id = _read(call, "id")
             function = _read(call, "function", {})
             name = _read(function, "name")
@@ -429,9 +572,40 @@ class AssistantService:
                         },
                     )
                 else:
-                    raise AssistantToolError(
-                        "The requested assistant tool is not available."
+                    if name == "search_local_knowledge":
+                        self._set_execution_status(
+                            session_id,
+                            "SEARCHING_MEMORY",
+                            name,
+                        )
+                    execution = (
+                        {
+                            "status": "error",
+                            "output": None,
+                            "error": (
+                                "Opening external URLs is unavailable for "
+                                "internal or private sessions."
+                            ),
+                        }
+                        if name == "open_url" and data_class != "public"
+                        else execute_tool(name, arguments)
                     )
+                    if execution["status"] == "success":
+                        tool_result = AssistantToolResult(
+                            tool_name=name,
+                            status="EXECUTADA",
+                            result=sanitize_sensitive_data(execution["output"]),
+                        )
+                    else:
+                        tool_result = AssistantToolResult(
+                            tool_name=name,
+                            status="ERRO",
+                            result={
+                                "message": sanitize_sensitive_text(
+                                    str(execution["error"])
+                                )
+                            },
+                        )
             except (
                 TypeError,
                 ValueError,
@@ -476,6 +650,7 @@ class AssistantService:
                     content=safe_result,
                     data_class=data_class,
                     provider_used=provider_used,
+                    tool_call_id=call_id,
                 )
             )
             tool_messages.append(
@@ -483,6 +658,81 @@ class AssistantService:
                     "role": "tool",
                     "tool_call_id": call_id,
                     "content": safe_result,
+                }
+            )
+            self._set_execution_status(session_id, "PROCESSING")
+        return safe_calls, tool_messages
+
+    def _reject_tool_calls(
+        self,
+        tool_calls: list[Any],
+        data_class: DataClass,
+        provider_used: str,
+        tool_results: list[AssistantToolResult],
+        session_id: str,
+        message: str,
+        *,
+        start_index: int = 0,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        safe_calls: list[dict[str, Any]] = []
+        tool_messages: list[dict[str, Any]] = []
+        for index, call in enumerate(tool_calls, start=start_index):
+            call_id = _read(call, "id")
+            function = _read(call, "function", {})
+            name = _read(function, "name")
+            raw_arguments = _read(function, "arguments", "{}")
+            if not isinstance(call_id, str) or not call_id:
+                call_id = f"assistant-tool-{index}"
+            if not isinstance(name, str):
+                name = "unknown"
+            try:
+                decoded_arguments = (
+                    json.loads(raw_arguments)
+                    if isinstance(raw_arguments, str)
+                    else {}
+                )
+                arguments_text = json.dumps(
+                    sanitize_sensitive_data(decoded_arguments),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            except (TypeError, ValueError):
+                arguments_text = "{}"
+            safe_calls.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments_text},
+                }
+            )
+            result = AssistantToolResult(
+                tool_name=name,
+                status="ERRO",
+                result={"message": message},
+            )
+            tool_results.append(result)
+            content = sanitize_sensitive_text(
+                json.dumps(
+                    result.model_dump(mode="json"),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            )
+            self.memory_store.add_message(
+                SessionMessage(
+                    session_id=session_id,
+                    role="tool",
+                    content=content,
+                    data_class=data_class,
+                    provider_used=provider_used,
+                    tool_call_id=call_id,
+                )
+            )
+            tool_messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": content,
                 }
             )
         return safe_calls, tool_messages

@@ -1,0 +1,28 @@
+allowed_actions:
+  - get_system_telemetry
+  - get_system_metrics
+  - open_app
+  - open_url
+  - search_youtube
+  - set_system_volume
+
+allowed_web_domains:
+  - youtube.com
+  - github.com
+
+applications:
+  vscode:
+    command:
+      - code
+  explorer:
+    command:
+      - explorer.exe
+  terminal:
+    command:
+      - wt.exe
+  notepad:
+    command:
+      - notepad.exe
+  calculator:
+    command:
+      - calc.exe

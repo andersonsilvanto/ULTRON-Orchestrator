@@ -135,6 +135,8 @@
     .hud-mic-button:disabled { opacity: 0.75; }
     .hud-state { margin: 0; color: #00f0ff; font-weight: 800; letter-spacing: 0.12em; text-align: center; }
     .hud-state[data-state="PROCESSANDO"] { color: #00ff88; }
+    .hud-state[data-state="EXECUTING_TOOL"] { color: #00ff88; }
+    .hud-state[data-state="SEARCHING_MEMORY"] { color: #a78bfa; }
     .hud-state[data-state="FALANDO"] { color: #38bdf8; }
     .hud-transcript { display: grid; gap: 0.7rem; max-height: 340px; overflow: auto; margin: 0.7rem 0; }
     .hud-message { padding: 0.75rem; border: 1px solid var(--line); border-radius: 10px; background: #0b1325; }
@@ -281,6 +283,10 @@
               <div id="hud-quotas"><p class="muted">Aguardando status.</p></div>
             </section>
             <section class="card">
+              <h3>Telemetria do sistema</h3>
+              <div id="hud-system-telemetry"><p class="muted">Aguardando telemetria.</p></div>
+            </section>
+            <section class="card">
               <h3>Fatos aprovados na memória</h3>
               <div id="hud-facts"><p class="muted">Nenhum fato carregado.</p></div>
             </section>
@@ -411,6 +417,7 @@
     const STORAGE_KEY = "blueprint.gatewayApiKey";
     let activeRunId = null;
     let monitorTimer = null;
+    let hudTelemetryTimer = null;
 
     function savedKey() {
       return localStorage.getItem(STORAGE_KEY) || "";
@@ -442,6 +449,7 @@
       if (savedKey()) {
         loadHudHistory();
         refreshHudStatus();
+        startHudTelemetryPolling();
         refreshVaultKeyStatus();
       }
     });
@@ -845,12 +853,16 @@
         PRONTO: "AGUARDANDO COMANDO",
         ESCUTANDO: "ESCUTANDO VOCÊ...",
         PROCESSANDO: "ANALISANDO NO ROTEADOR...",
+        EXECUTING_TOOL: "EXECUTANDO FERRAMENTA LOCAL...",
+        SEARCHING_MEMORY: "BUSCANDO MEMÓRIA LOCAL...",
         FALANDO: "ULTRON FALANDO...",
       };
       const stateLabel = document.getElementById("hud-state");
       stateLabel.textContent = labels[state] || labels.PRONTO;
       stateLabel.dataset.state = labels[state] ? state : "PRONTO";
-      hudMicButton.disabled = state === "PROCESSANDO" || state === "FALANDO";
+      hudMicButton.disabled =
+        state === "PROCESSANDO" || state === "EXECUTING_TOOL" ||
+        state === "SEARCHING_MEMORY" || state === "FALANDO";
       hudMicButton.textContent = microphoneActive ? "Parar microfone" : "Falar com ULTRON";
       hudMicButton.setAttribute("aria-pressed", String(microphoneActive));
       hudInterruptButton.disabled = state !== "FALANDO";
@@ -956,6 +968,37 @@
       }
     }
 
+    async function refreshHudSystemTelemetry() {
+      try {
+        const { data } = await apiRequest("/system/telemetry");
+        const container = document.getElementById("hud-system-telemetry");
+        container.replaceChildren();
+        [
+          `CPU: ${data.cpu.percent}%`,
+          `RAM: ${data.memory.percent}% · ${data.memory.used_gb}/${data.memory.total_gb} GB`,
+          `Disco: ${data.disk.percent}% · ${data.disk.free_gb} GB livres`,
+          data.battery.available
+            ? `Bateria: ${data.battery.percent}% · ${data.battery.plugged ? "conectada" : "desconectada"}`
+            : "Bateria: indisponível",
+        ].forEach((value) => {
+          const item = document.createElement("p");
+          item.className = "hud-provider";
+          item.textContent = value;
+          container.appendChild(item);
+        });
+      } catch (error) {
+        document.getElementById("hud-system-telemetry").textContent = error.message;
+      }
+    }
+
+    function startHudTelemetryPolling() {
+      if (hudTelemetryTimer !== null) return;
+      void refreshHudSystemTelemetry();
+      hudTelemetryTimer = window.setInterval(() => {
+        void refreshHudSystemTelemetry();
+      }, 15000);
+    }
+
     async function loadHudHistory() {
       try {
         const { data } = await apiRequest(
@@ -1010,6 +1053,7 @@
           keyInput.value = gatewayToken;
           document.getElementById("vault-gateway-token").value = "";
           showStoredKeyHint();
+          startHudTelemetryPolling();
         }
         document.getElementById("vault-groq-key").value = "";
         document.getElementById("vault-gemini-key").value = "";
@@ -1033,8 +1077,10 @@
               await Promise.all([
                 loadHudHistory(),
                 refreshHudStatus(),
+                refreshHudSystemTelemetry(),
                 refreshVaultKeyStatus(),
               ]);
+              startHudTelemetryPolling();
               return;
             }
           }
@@ -1047,8 +1093,10 @@
       await Promise.all([
         loadHudHistory(),
         refreshHudStatus(),
+        refreshHudSystemTelemetry(),
         refreshVaultKeyStatus(),
       ]);
+      startHudTelemetryPolling();
     }
 
     function releaseAudioPlayback() {
@@ -1220,7 +1268,9 @@
       setHudState("PROCESSANDO");
       document.getElementById("hud-send").disabled = true;
       document.getElementById("hud-status").textContent = "Analisando no roteador...";
+      let stopStatusPolling = null;
       try {
+        stopStatusPolling = pollAssistantExecutionStatus();
         const { data } = await apiRequest("/api/assistant/chat", {
           method: "POST",
           body: JSON.stringify({
@@ -1250,8 +1300,46 @@
         setHudState("PRONTO");
         resumeContinuousListening();
       } finally {
+        stopStatusPolling?.();
         document.getElementById("hud-send").disabled = false;
       }
+    }
+
+    function pollAssistantExecutionStatus() {
+      let stopped = false;
+      let timer = null;
+      const poll = async () => {
+        if (stopped) return;
+        try {
+          const { data } = await apiRequest(
+            `/api/assistant/status/${encodeURIComponent(hudSessionId)}`
+          );
+          if (!stopped && data.status === "EXECUTING_TOOL") {
+            setHudState("EXECUTING_TOOL");
+            document.getElementById("hud-status").textContent =
+              `Executando ferramenta local: ${data.tool_name || "ferramenta"}.`;
+          } else if (!stopped && data.status === "SEARCHING_MEMORY") {
+            setHudState("SEARCHING_MEMORY");
+            document.getElementById("hud-status").textContent =
+              "Buscando trechos relevantes na memória local...";
+          } else if (!stopped && data.status === "PROCESSING") {
+            setHudState("PROCESSANDO");
+            document.getElementById("hud-status").textContent =
+              "Analisando no roteador...";
+          }
+        } catch (error) {
+          if (!stopped) {
+            document.getElementById("hud-status").textContent =
+              `Status da execução indisponível: ${error.message}`;
+          }
+        }
+        if (!stopped) timer = window.setTimeout(poll, 300);
+      };
+      void poll();
+      return () => {
+        stopped = true;
+        if (timer !== null) window.clearTimeout(timer);
+      };
     }
 
     document.getElementById("hud-form").addEventListener("submit", async (event) => {

@@ -37,6 +37,9 @@ def test_ui_contains_ultron_hud_and_voice_controls() -> None:
     assert "ESCUTANDO VOCÊ..." in response.text
     assert "ANALISANDO NO ROTEADOR..." in response.text
     assert "ULTRON FALANDO..." in response.text
+    assert 'EXECUTING_TOOL: "EXECUTANDO FERRAMENTA LOCAL..."' in response.text
+    assert 'SEARCHING_MEMORY: "BUSCANDO MEMÓRIA LOCAL..."' in response.text
+    assert "/api/assistant/status/" in response.text
     for color in ("#00f0ff", "#00ff88", "#ff3b3b", "#38bdf8"):
         assert color in response.text
     assert 'id="hud-continuous"' in response.text

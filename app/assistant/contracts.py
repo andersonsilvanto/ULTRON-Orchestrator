@@ -18,6 +18,7 @@ class SessionMessage(BaseModel):
     data_class: DataClass
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     provider_used: str | None = Field(default=None, max_length=128)
+    tool_call_id: str | None = Field(default=None, max_length=256)
 
 
 class MemoryFact(BaseModel):
@@ -96,3 +97,11 @@ class AssistantSessionResponse(BaseModel):
 
     session_id: SessionId
     messages: list[SessionMessage] = Field(default_factory=list)
+
+
+class AssistantExecutionStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: SessionId
+    status: Literal["IDLE", "PROCESSING", "EXECUTING_TOOL", "SEARCHING_MEMORY"]
+    tool_name: str | None = None

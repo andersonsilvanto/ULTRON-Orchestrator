@@ -44,6 +44,7 @@ from app.assistant.contracts import (
     AssistantActionDecision,
     AssistantChatRequest,
     AssistantChatResponse,
+    AssistantExecutionStatus,
     AssistantSessionResponse,
     SessionId,
 )
@@ -115,6 +116,7 @@ from app.telemetry.store import (
     TelemetryResult,
     purge_expired_telemetry,
 )
+from tools.windows_automation import get_system_telemetry
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 UI_FILE = PROJECT_ROOT / "app" / "ui" / "index.html"
@@ -447,6 +449,11 @@ def dashboard_ui() -> FileResponse:
     return FileResponse(UI_FILE, media_type="text/html")
 
 
+@app.get("/system/telemetry")
+def system_telemetry() -> dict[str, Any]:
+    return get_system_telemetry()
+
+
 @app.post("/settings/keys/auto-login")
 def settings_keys_auto_login(request: Request, response: Response) -> dict[str, bool]:
     if not is_same_origin_loopback_request(request):
@@ -620,6 +627,17 @@ def assistant_chat(
                 "assistant_memory_unavailable",
             ),
         ) from exc
+
+
+@app.get(
+    "/api/assistant/status/{session_id}",
+    response_model=AssistantExecutionStatus,
+)
+def assistant_execution_status(
+    session_id: SessionId,
+    assistant: Annotated[AssistantService, Depends(get_assistant_service)],
+) -> AssistantExecutionStatus:
+    return assistant.get_execution_status(session_id)
 
 
 @app.get(
