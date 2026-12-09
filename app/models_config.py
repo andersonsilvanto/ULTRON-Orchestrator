@@ -6,6 +6,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.secrets_manager import get_secret
+
 DEFAULT_TELEMETRY_RETENTION_DAYS = 30
 
 Tier = Literal["T1", "T2", "T3"]
@@ -86,9 +88,15 @@ def load_voice_config() -> VoiceConfig:
 
 
 def provider_credentials_available(provider: ProviderConfig) -> bool:
+    return provider.api_key_env is None or bool(
+        (get_secret(provider.api_key_env) or "").strip()
+    )
+
+
+def provider_api_key(provider: ProviderConfig) -> str | None:
     if provider.api_key_env is None:
-        return True
-    return bool(os.getenv(provider.api_key_env, "").strip())
+        return None
+    return get_secret(provider.api_key_env)
 
 
 def load_models_config(path: Path = MODELS_CONFIG_PATH) -> ModelsConfig:

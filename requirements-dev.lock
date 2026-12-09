@@ -28,14 +28,19 @@ hyperframe==6.1.0
 idna==3.20
 importlib_metadata==8.9.0
 iniconfig==2.3.1
+jaraco.classes==3.4.0
+jaraco.context==6.1.2
+jaraco.functools==4.6.0
 Jinja2==3.1.6
 jiter==0.19.0
 jmespath==1.1.0
+keyring==25.7.0
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 litellm==1.110.2
 MarkupSafe==3.0.4
 multidict==7.2.1
+more-itertools==11.2.1
 openai==3.57.0
 opentelemetry-api==1.45.2
 packaging==26.3
@@ -44,6 +49,7 @@ propcache==0.5.4
 pydantic==2.14.4
 pydantic-settings==2.16.3
 pydantic_core==2.50.5
+pywin32-ctypes==0.2.3
 Pygments==2.21.0
 python-multipart==0.0.20
 pytest==9.2.0

@@ -132,7 +132,11 @@ def test_ui_and_root_redirect_load_without_exposing_gateway_secret(
 
     assert ui.status_code == 200
     assert "text/html" in ui.headers["content-type"]
-    assert "sessionStorage" in ui.text
+    assert "localStorage.getItem(STORAGE_KEY)" in ui.text
+    assert "localStorage.setItem(STORAGE_KEY, value)" in ui.text
+    assert 'sessionStorage.setItem(HUD_SESSION_KEY' in ui.text
+    assert "key-settings-form" in ui.text
+    assert "/settings/keys/auto-login" in ui.text
     assert secret not in ui.text
     assert root.status_code == 307
     assert root.headers["location"] == "/ui"

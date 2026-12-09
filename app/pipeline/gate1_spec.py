@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.gateway import invoke_gateway_candidates, prepare_gateway_candidates
-from app.models_config import ModelsConfig
+from app.models_config import ModelsConfig, provider_api_key
 from app.pipeline.contracts import (
     ProjectSpec,
     RunState,
@@ -129,6 +129,7 @@ def execute_gate1(
                         candidate,
                         task,
                         config.providers[candidate.name].max_tokens_per_request,
+                        api_key=provider_api_key(config.providers[candidate.name]),
                     )
                 ),
                 config,
@@ -266,6 +267,8 @@ def _completion_options(
     candidate: ProviderCandidate,
     task: TaskSpec,
     max_tokens: int,
+    *,
+    api_key: str | None = None,
 ) -> dict[str, Any]:
     model = (
         f"ollama_chat/{candidate.target.model}"
@@ -281,7 +284,7 @@ def _completion_options(
         "data_class": task.data_class,
         "min_tier": task.min_tier,
     }
-    return {
+    options: dict[str, Any] = {
         "model": model,
         "api_base": candidate.target.base_url,
         "messages": [
@@ -294,6 +297,9 @@ def _completion_options(
         "temperature": 0,
         "max_tokens": max_tokens,
     }
+    if api_key is not None:
+        options["api_key"] = api_key
+    return options
 
 
 def _response_content(response: Any) -> str | None:

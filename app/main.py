@@ -73,6 +73,7 @@ from app.models_config import (
     ProviderConfig,
     get_telemetry_retention_days,
     load_models_config,
+    provider_api_key,
     provider_credentials_available,
 )
 from app.pipeline.contracts import (
@@ -95,7 +96,18 @@ from app.resilience import (
     sanitized_provider_error_code,
 )
 from app.routing import ProviderCandidate
-from app.security import require_gateway_key
+from app.secrets_manager import (
+    SecretStoreUnavailable,
+    keyring_is_available,
+    secret_is_configured,
+    set_secret,
+)
+from app.security import (
+    AUTO_LOGIN_COOKIE,
+    get_auto_login_token,
+    is_same_origin_loopback_request,
+    require_gateway_key,
+)
 from app.telemetry import TelemetryStore, TelemetryStoreError
 from app.telemetry.store import (
     DashboardTelemetryEvent,
@@ -119,6 +131,31 @@ provider_quota_manager = ProviderQuotaManager()
 litellm.turn_off_message_logging = True
 litellm.set_verbose = False
 ModelsConfigDependency = Annotated[ModelsConfig, Depends(load_models_config)]
+
+
+class SettingsKeysUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    gateway_token: str | None = None
+    GROQ_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = None
+
+    @model_validator(mode="after")
+    def require_at_least_one_secret(self) -> "SettingsKeysUpdate":
+        if all(
+            value is None
+            for value in (self.gateway_token, self.GROQ_API_KEY, self.GEMINI_API_KEY)
+        ):
+            raise ValueError("Provide at least one credential to save.")
+        return self
+
+
+def _settings_keys_status() -> dict[str, bool]:
+    return {
+        "gateway_token": secret_is_configured("gateway_token"),
+        "GROQ_API_KEY": secret_is_configured("GROQ_API_KEY"),
+        "GEMINI_API_KEY": secret_is_configured("GEMINI_API_KEY"),
+    }
 
 
 async def _purge_expired_telemetry_on_startup() -> None:
@@ -408,6 +445,87 @@ def dashboard_root() -> RedirectResponse:
 @app.get("/ui", include_in_schema=False)
 def dashboard_ui() -> FileResponse:
     return FileResponse(UI_FILE, media_type="text/html")
+
+
+@app.post("/settings/keys/auto-login")
+def settings_keys_auto_login(request: Request, response: Response) -> dict[str, bool]:
+    if not is_same_origin_loopback_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Automatic authentication is only available to the local HUD.",
+        )
+    token = get_auto_login_token()
+    response.set_cookie(
+        key=AUTO_LOGIN_COOKIE,
+        value=token,
+        max_age=12 * 60 * 60,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="strict",
+        path="/",
+    )
+    return {"authenticated": True}
+
+
+@app.get("/settings/keys/status")
+def settings_keys_status() -> dict[str, bool]:
+    return _settings_keys_status()
+
+
+@app.post("/settings/keys")
+def update_settings_keys(
+    body: SettingsKeysUpdate,
+    request: Request,
+    response: Response,
+) -> dict[str, bool]:
+    gateway_configured = secret_is_configured("gateway_token")
+    if not gateway_configured:
+        if not is_same_origin_loopback_request(request):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Initial credential setup is only available to the local HUD.",
+            )
+        if body.gateway_token is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="The initial setup must include a gateway token.",
+            )
+    if not keyring_is_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The system credential store is unavailable.",
+        )
+
+    try:
+        for account_name, value in (
+            ("GROQ_API_KEY", body.GROQ_API_KEY),
+            ("GEMINI_API_KEY", body.GEMINI_API_KEY),
+            ("gateway_token", body.gateway_token),
+        ):
+            if value is not None:
+                set_secret(account_name, value)
+    except SecretStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The system credential store could not save the supplied keys.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Credential values must be non-empty and within the supported size.",
+        ) from exc
+
+    if body.gateway_token is not None and is_same_origin_loopback_request(request):
+        response.set_cookie(
+            key=AUTO_LOGIN_COOKIE,
+            value=body.gateway_token.strip(),
+            max_age=12 * 60 * 60,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="strict",
+            path="/",
+        )
+    return _settings_keys_status()
 
 
 @app.get("/v1/models")
@@ -959,6 +1077,9 @@ def _build_completion_options(
         "api_base": target.base_url,
         "stream": body.stream,
     }
+    api_key = provider_api_key(provider_config)
+    if api_key is not None:
+        options["api_key"] = api_key
     if body.temperature is not None:
         options["temperature"] = body.temperature
     options["max_tokens"] = (

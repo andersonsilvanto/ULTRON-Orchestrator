@@ -31,7 +31,12 @@ def load_gateway_key(
     environ: dict[str, str] | None = None,
 ) -> str:
     environment = os.environ if environ is None else environ
-    value = environment.get("GATEWAY_API_KEY")
+    if environ is None:
+        from app.secrets_manager import get_secret
+
+        value = get_secret("gateway_token")
+    else:
+        value = environment.get("GATEWAY_API_KEY")
     if value is None:
         try:
             lines = env_file.read_text(encoding="utf-8").splitlines()

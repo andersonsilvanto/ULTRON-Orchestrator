@@ -18,6 +18,7 @@ from app.models_config import (
     ModelsConfig,
     ProviderConfig,
     load_models_config,
+    provider_api_key,
 )
 from app.resilience import sanitized_provider_error_code
 
@@ -70,6 +71,9 @@ def _run_check(
         "max_tokens": min(max_tokens, provider.max_tokens_per_request),
         "temperature": 0,
     }
+    api_key = provider_api_key(provider)
+    if api_key is not None:
+        options["api_key"] = api_key
     if response_format is not None:
         options["response_format"] = response_format
 

@@ -1,5 +1,4 @@
 import copy
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -9,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.assistant.contracts import MemoryFact, PendingAction
 from app.assistant.memory import ApprovedFactsStore, sanitize_memory_fact
-from app.models_config import DataClass, ModelsConfig
+from app.models_config import DataClass, ModelsConfig, provider_credentials_available
 from app.pipeline.contracts import TaskSpec
 from app.quota import ProviderQuotaManager
 from app.resilience import ProviderHealthRegistry
@@ -248,10 +247,7 @@ class AssistantTools:
         for name, provider in self.config.providers.items():
             health = self.health.snapshot(name)
             quota = self.quota_manager.snapshot(name, provider)
-            credentials_available = (
-                provider.api_key_env is None
-                or bool(os.getenv(provider.api_key_env, "").strip())
-            )
+            credentials_available = provider_credentials_available(provider)
             enabled = provider.enabled and credentials_available
             providers.append(
                 {
