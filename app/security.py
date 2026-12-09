@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.secrets_manager import SecretStoreUnavailable, get_keyring_secret, get_secret
+from app.secrets_manager import get_secret
 
 bearer_scheme = HTTPBearer(auto_error=False)
 AUTO_LOGIN_COOKIE = "ultron_gateway_session"
@@ -27,8 +27,21 @@ def require_gateway_key(
     configured_key = get_secret("gateway_token")
     if not configured_key or configured_key == "change-me":
         if (
-            request.url.path == "/settings/keys"
-            and request.method == "POST"
+            request.method in {"GET", "HEAD"}
+            and request.url.path
+            in {"/settings/keys/status", "/api/settings/keys"}
+            and is_same_origin_loopback_request(request)
+        ):
+            return
+        if (
+            request.method == "POST"
+            and request.url.path
+            in {
+                "/settings/keys",
+                "/api/settings/keys",
+                "/api/settings/keys/test",
+            }
+            and is_same_origin_loopback_request(request)
         ):
             return
         raise HTTPException(
@@ -63,11 +76,16 @@ def is_same_origin_loopback_request(request: Request) -> bool:
         return False
 
     origin_value = request.headers.get("origin")
-    if not origin_value:
-        return False
     try:
-        origin = urlsplit(origin_value)
         target = urlsplit(str(request.base_url))
+        if not _is_loopback_hostname(target.hostname):
+            return False
+        if not origin_value:
+            return (
+                request.method in {"GET", "HEAD"}
+                and request.headers.get("sec-fetch-site") == "same-origin"
+            )
+        origin = urlsplit(origin_value)
         origin_port = origin.port or (443 if origin.scheme == "https" else 80)
         target_port = target.port or (443 if target.scheme == "https" else 80)
     except ValueError:
@@ -79,29 +97,29 @@ def is_same_origin_loopback_request(request: Request) -> bool:
         or origin.path not in {"", "/"}
         or origin.query
         or origin.fragment
-        or origin.scheme != target.scheme
         or origin.hostname is None
         or target.hostname is None
+        or origin.scheme != target.scheme
         or origin.hostname.casefold() != target.hostname.casefold()
         or origin_port != target_port
     ):
         return False
-    if origin.hostname.casefold() == "localhost":
+    return _is_loopback_hostname(origin.hostname)
+
+
+def _is_loopback_hostname(hostname: str | None) -> bool:
+    if hostname is None:
+        return False
+    if hostname.casefold() == "localhost":
         return True
     try:
-        return ip_address(origin.hostname).is_loopback
+        return ip_address(hostname).is_loopback
     except ValueError:
         return False
 
 
 def get_auto_login_token() -> str:
-    try:
-        token = get_keyring_secret("gateway_token")
-    except SecretStoreUnavailable as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The system credential store is unavailable.",
-        ) from exc
+    token = get_secret("gateway_token")
     if not token or token == "change-me":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

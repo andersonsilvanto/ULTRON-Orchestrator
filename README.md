@@ -347,6 +347,8 @@ Uma chamada de escrita retorna `pending_actions`; para efetivá-la, envie `{"app
 
 Execute `.\scripts\build_exe.ps1` no Windows para gerar `dist\ULTRON-Orchestrator.exe` em modo onefile/windowed. Para outros PCs Windows 10/11, distribua somente esse executável — não a pasta `dist` nem um ZIP. Recursos empacotados são somente leitura; SQLite, RAG, estado do Pipeline e overrides de `models.yaml` ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`. Consulte [docs/desktop-distribution.md](./docs/desktop-distribution.md) para detalhes.
 
+Na primeira inicialização, o token do Gateway é criado no Keyring do Windows e o HUD abre automaticamente. Use **🔑 Chaves & Provedores** para salvar, revelar, copiar ou testar credenciais Groq/Gemini e verificar o Ollama. Se não houver um motor ativo, o HUD exibe um guia de configuração. Consulte [Configuração inicial e provedores](./docs/zero-friction-onboarding.md).
+
 ---
 
 ## 💡 Exemplos de Uso

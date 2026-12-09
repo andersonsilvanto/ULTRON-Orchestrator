@@ -80,6 +80,27 @@
     .key-box { display: flex; align-items: end; gap: 0.6rem; width: min(480px, 56%); }
     .key-box label { flex: 1; }
     .key-hint { min-height: 1.3rem; margin: 0.35rem 0 0; color: var(--muted); font-size: 0.8rem; }
+    .key-provider-button { display: inline-flex; align-items: center; gap: 0.55rem; white-space: nowrap; }
+    .engine-indicator { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--muted); }
+    .engine-indicator[data-state="active"] { background: var(--good); box-shadow: 0 0 0.7rem var(--good); }
+    .engine-indicator[data-state="inactive"] { background: var(--warning); box-shadow: 0 0 0.7rem var(--warning); }
+    dialog {
+      width: min(960px, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto;
+      border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem;
+      background: var(--panel); color: var(--text);
+    }
+    dialog::backdrop { background: #020617cc; backdrop-filter: blur(3px); }
+    .dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+    .dialog-heading h2 { margin: 0; }
+    .provider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin-top: 1rem; }
+    .provider-key-card { min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-raised); }
+    .provider-key-card h3 { margin: 0; }
+    .provider-key-card .key-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+    .provider-key-card .key-card-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.8rem; }
+    .provider-key-card .key-card-actions button { padding: 0.5rem 0.65rem; }
+    .key-card-status { min-height: 1.3rem; margin-top: 0.65rem !important; }
+    .welcome-dialog { max-width: 560px; }
+    .welcome-dialog .welcome-links { display: grid; gap: 0.5rem; margin: 1rem 0; }
     nav { display: flex; flex-wrap: wrap; gap: 0.55rem; margin: 1.1rem 0; }
     nav button { border-color: var(--line); background: var(--panel); color: var(--muted); }
     nav button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); background: #123027; }
@@ -157,6 +178,7 @@
       .topbar { align-items: stretch; flex-direction: column; }
       .key-box { width: 100%; }
       .form-grid, .result-grid, .hud-layout { grid-template-columns: 1fr; }
+      .provider-grid { grid-template-columns: 1fr; }
       .wide { grid-column: auto; }
     }
     @media (max-width: 420px) {
@@ -182,6 +204,10 @@
           <span id="key-hint" class="key-hint">O token fica salvo neste navegador.</span>
         </label>
         <button id="save-key" type="button">Salvar neste navegador</button>
+        <button id="key-provider-open" class="secondary key-provider-button" type="button">
+          <span id="key-provider-indicator" class="engine-indicator" data-state="unknown" aria-hidden="true"></span>
+          🔑 Chaves &amp; Provedores
+        </button>
       </div>
     </header>
 
@@ -256,23 +282,9 @@
           </div>
           <aside class="hud-sidebar" aria-label="Estado do assistente">
             <section class="card">
-              <details id="key-settings">
-                <summary>Configurações de Chaves</summary>
-                <p class="muted">As chaves são guardadas no cofre de credenciais do sistema operacional. Campos vazios mantêm os valores existentes.</p>
-                <form id="key-settings-form">
-                  <label>Token do Gateway
-                    <input id="vault-gateway-token" type="password" autocomplete="new-password" maxlength="4096">
-                  </label>
-                  <label>Groq API key
-                    <input id="vault-groq-key" type="password" autocomplete="new-password" maxlength="4096">
-                  </label>
-                  <label>Gemini API key
-                    <input id="vault-gemini-key" type="password" autocomplete="new-password" maxlength="4096">
-                  </label>
-                  <button type="submit">Salvar no cofre</button>
-                </form>
-                <p id="key-vault-status" class="status-line" role="status">Estado das chaves indisponível.</p>
-              </details>
+              <h3>Chaves &amp; provedores</h3>
+              <p id="key-vault-status" class="status-line" role="status">Verificando motores disponíveis.</p>
+              <button id="key-provider-open-sidebar" class="secondary" type="button">Abrir configurações</button>
             </section>
             <section class="card">
               <h3>IA ativa</h3>
@@ -420,6 +432,104 @@
         <div id="runs-table" class="table-wrap"></div>
       </section>
     </main>
+    <dialog id="provider-settings-dialog" aria-labelledby="provider-settings-title">
+      <div class="dialog-heading">
+        <div>
+          <p class="muted">Cofre seguro do Windows</p>
+          <h2 id="provider-settings-title">Chaves &amp; Provedores</h2>
+        </div>
+        <button id="close-provider-settings" class="secondary" type="button">Fechar</button>
+      </div>
+      <p class="panel-intro">As chaves ficam no Gerenciador de Credenciais do Windows. Os valores só são revelados quando você solicita.</p>
+      <form id="key-settings-form">
+        <div class="provider-grid">
+          <section class="provider-key-card">
+            <div class="key-card-heading">
+              <h3>Token do Gateway Local</h3>
+              <span id="key-status-gateway" class="badge">Verificando</span>
+            </div>
+            <p id="key-mask-gateway" class="muted">Token local de autenticação.</p>
+            <label for="vault-gateway-token">Token
+              <input id="vault-gateway-token" type="password" autocomplete="new-password" maxlength="4096">
+            </label>
+            <div class="key-card-actions">
+              <button type="button" class="secondary" data-toggle-key="gateway_token">Mostrar</button>
+              <button type="button" class="secondary" data-copy-key="gateway_token">Copiar</button>
+              <button type="button" data-save-key="gateway_token">Salvar</button>
+              <button id="regenerate-gateway-token" type="button" class="secondary">Regenerar</button>
+              <button type="button" class="secondary" data-test-provider="gateway">Testar Conexão</button>
+            </div>
+            <p id="connection-gateway" class="status-line key-card-status" role="status"></p>
+          </section>
+          <section class="provider-key-card">
+            <div class="key-card-heading">
+              <h3>Groq API Key (Gratuita)</h3>
+              <span id="key-status-groq" class="badge">Verificando</span>
+            </div>
+            <p id="key-mask-groq" class="muted">Chave para modelos Groq.</p>
+            <label for="vault-groq-key">API key
+              <input id="vault-groq-key" type="password" autocomplete="new-password" maxlength="4096">
+            </label>
+            <div class="key-card-actions">
+              <button type="button" class="secondary" data-toggle-key="groq_api_key">Mostrar</button>
+              <button type="button" class="secondary" data-copy-key="groq_api_key">Copiar</button>
+              <button type="button" data-save-key="groq_api_key">Salvar</button>
+              <button type="button" class="secondary" data-test-provider="groq">Testar Conexão</button>
+            </div>
+            <p><a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Obter chave gratuita ↗</a></p>
+            <p id="connection-groq" class="status-line key-card-status" role="status"></p>
+          </section>
+          <section class="provider-key-card">
+            <div class="key-card-heading">
+              <h3>Gemini API Key (Gratuita)</h3>
+              <span id="key-status-gemini" class="badge">Verificando</span>
+            </div>
+            <p id="key-mask-gemini" class="muted">Chave para modelos Gemini.</p>
+            <label for="vault-gemini-key">API key
+              <input id="vault-gemini-key" type="password" autocomplete="new-password" maxlength="4096">
+            </label>
+            <div class="key-card-actions">
+              <button type="button" class="secondary" data-toggle-key="gemini_api_key">Mostrar</button>
+              <button type="button" class="secondary" data-copy-key="gemini_api_key">Copiar</button>
+              <button type="button" data-save-key="gemini_api_key">Salvar</button>
+              <button type="button" class="secondary" data-test-provider="gemini">Testar Conexão</button>
+            </div>
+            <p><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Obter chave gratuita ↗</a></p>
+            <p id="connection-gemini" class="status-line key-card-status" role="status"></p>
+          </section>
+          <section class="provider-key-card">
+            <div class="key-card-heading">
+              <h3>Ollama Local (Sem Chave)</h3>
+              <span id="key-status-ollama" class="badge">Verificando</span>
+            </div>
+            <p id="ollama-provider-status" class="muted">Verificando serviço local.</p>
+            <p>Instale o Ollama e execute no PowerShell:</p>
+            <p><code>ollama serve</code></p>
+            <p><code>ollama pull llama3.1:8b</code></p>
+            <div class="key-card-actions">
+              <button type="button" class="secondary" data-test-provider="ollama">Testar Conexão</button>
+            </div>
+            <p id="connection-ollama" class="status-line key-card-status" role="status"></p>
+          </section>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="welcome-dialog" class="welcome-dialog" aria-labelledby="welcome-title">
+      <div class="dialog-heading">
+        <h2 id="welcome-title">Bem-vindo ao ULTRON</h2>
+        <button id="close-welcome" class="secondary" type="button">Agora não</button>
+      </div>
+      <p>Nenhum provedor de IA está ativo ainda. O ULTRON está pronto; escolha uma opção gratuita ou conecte o Ollama local para começar a conversar.</p>
+      <div class="welcome-links">
+        <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Obter uma chave Groq gratuita ↗</a>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Obter uma chave Gemini gratuita ↗</a>
+      </div>
+      <p>Para usar sem chave de nuvem, instale o Ollama, inicie-o com <code>ollama serve</code> e baixe um modelo com <code>ollama pull llama3.1:8b</code>.</p>
+      <div class="actions">
+        <button id="welcome-configure-keys" type="button">Configurar provedores</button>
+        <button id="dismiss-welcome" class="secondary" type="button">Continuar no modo local</button>
+      </div>
+    </dialog>
     <footer>ULTRON — Multi-Agent Orchestrator · Execute localmente em <code>127.0.0.1</code>. Classes de dados, tiers e Gates de segurança continuam obrigatórios.</footer>
   </div>
 
@@ -464,7 +574,7 @@
         loadHudHistory();
         refreshHudStatus();
         startHudTelemetryPolling();
-        refreshVaultKeyStatus();
+        void refreshProviderStatus();
       }
     });
 
@@ -1074,54 +1184,266 @@
       }
     }
 
-    function renderVaultKeyStatus(configured) {
-      const state = document.getElementById("key-vault-status");
-      state.textContent = [
-        `Gateway: ${configured.gateway_token ? "configurado" : "não configurado"}`,
-        `Groq: ${configured.GROQ_API_KEY ? "configurado" : "não configurado"}`,
-        `Gemini: ${configured.GEMINI_API_KEY ? "configurado" : "não configurado"}`,
-      ].join(" · ");
-    }
+    const providerSettingsDialog = document.getElementById("provider-settings-dialog");
+    const welcomeDialog = document.getElementById("welcome-dialog");
+    const keyInputs = {
+      gateway_token: document.getElementById("vault-gateway-token"),
+      groq_api_key: document.getElementById("vault-groq-key"),
+      gemini_api_key: document.getElementById("vault-gemini-key"),
+    };
+    const keyCardNames = {
+      gateway_token: "gateway",
+      groq_api_key: "groq",
+      gemini_api_key: "gemini",
+    };
+    const providerWelcomeDismissedKey = "ultron.providerWelcomeDismissed";
 
-    async function refreshVaultKeyStatus() {
-      try {
-        const { data } = await apiRequest("/settings/keys/status");
-        renderVaultKeyStatus(data);
-      } catch (error) {
-        document.getElementById("key-vault-status").textContent =
-          `Estado das chaves indisponível: ${error.message}`;
+    function showWelcomeGuide() {
+      if (!welcomeDialog.open && !sessionStorage.getItem(providerWelcomeDismissedKey)) {
+        welcomeDialog.showModal();
       }
     }
 
-    document.getElementById("key-settings-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const payload = {};
-      const gatewayToken = document.getElementById("vault-gateway-token").value.trim();
-      const groqKey = document.getElementById("vault-groq-key").value.trim();
-      const geminiKey = document.getElementById("vault-gemini-key").value.trim();
-      if (gatewayToken) payload.gateway_token = gatewayToken;
-      if (groqKey) payload.GROQ_API_KEY = groqKey;
-      if (geminiKey) payload.GEMINI_API_KEY = geminiKey;
+    function openProviderSettings() {
+      if (welcomeDialog.open) welcomeDialog.close();
+      sessionStorage.setItem(providerWelcomeDismissedKey, "true");
+      if (!providerSettingsDialog.open) providerSettingsDialog.showModal();
+      void refreshProviderStatus({ showWelcome: false });
+    }
+
+    function renderProviderStatus(data) {
+      for (const [keyName, cardName] of Object.entries(keyCardNames)) {
+        const keyStatus = data[keyName] || {};
+        const statusElement = document.getElementById(`key-status-${cardName}`);
+        const maskElement = document.getElementById(`key-mask-${cardName}`);
+        statusElement.textContent = keyStatus.configured ? "Configurada" : "Não configurada";
+        statusElement.className = `badge${keyStatus.configured ? " good" : " warn"}`;
+        maskElement.textContent = keyStatus.configured
+          ? (keyStatus.masked || "Configurada no ambiente")
+          : "Nenhuma chave salva.";
+      }
+
+      const ollama = data.ollama || {};
+      const ollamaStatus = document.getElementById("key-status-ollama");
+      ollamaStatus.textContent = ollama.configured ? "Ativo" : ollama.connected ? "Sem modelo" : "Offline";
+      ollamaStatus.className = `badge${ollama.configured ? " good" : " warn"}`;
+      document.getElementById("ollama-provider-status").textContent =
+        ollama.message || "Estado do Ollama indisponível.";
+
+      const active = Boolean(data.active_engine);
+      const indicator = document.getElementById("key-provider-indicator");
+      indicator.dataset.state = active ? "active" : "inactive";
+      indicator.title = active ? "Há um motor de IA ativo." : "Nenhum motor de IA está ativo.";
+      document.getElementById("key-vault-status").textContent = active
+        ? "Pelo menos um motor de IA está pronto."
+        : "Nenhum motor de IA está ativo. Configure um provedor ou inicie o Ollama.";
+      if (active && welcomeDialog.open) {
+        welcomeDialog.close();
+      } else if (!active && !sessionStorage.getItem(providerWelcomeDismissedKey)) {
+        showWelcomeGuide();
+      }
+    }
+
+    async function refreshProviderStatus(options = {}) {
       try {
-        const { data } = await apiRequest("/settings/keys", {
+        const { data } = await apiRequest("/api/settings/keys");
+        renderProviderStatus(data);
+        if (options.showWelcome === false && welcomeDialog.open) {
+          welcomeDialog.close();
+        }
+        return data;
+      } catch (error) {
+        setStatus(
+          document.getElementById("key-vault-status"),
+          `Estado dos provedores indisponível: ${error.message}`,
+          "error",
+        );
+        if (options.showWelcome !== false) showWelcomeGuide();
+        return null;
+      }
+    }
+
+    async function revealKeyValue(keyName) {
+      const { data } = await apiRequest(
+        `/api/settings/keys?reveal=true&reveal_name=${encodeURIComponent(keyName)}`
+      );
+      const value = data[keyName]?.value || "";
+      if (!value) {
+        throw new Error("Este valor não está salvo no Keyring deste usuário.");
+      }
+      return value;
+    }
+
+    document.querySelectorAll("[data-toggle-key]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const keyName = button.dataset.toggleKey;
+        const input = keyInputs[keyName];
+        if (input.type === "text") {
+          input.type = "password";
+          button.textContent = "Mostrar";
+          return;
+        }
+        try {
+          if (!input.value) input.value = await revealKeyValue(keyName);
+          input.type = "text";
+          button.textContent = "Ocultar";
+        } catch (error) {
+          setStatus(
+            document.getElementById(`connection-${keyCardNames[keyName]}`),
+            error.message,
+            "error",
+          );
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-copy-key]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const keyName = button.dataset.copyKey;
+        const input = keyInputs[keyName];
+        try {
+          const value = input.value || await revealKeyValue(keyName);
+          input.value = value;
+          await navigator.clipboard.writeText(value);
+          setStatus(
+            document.getElementById(`connection-${keyCardNames[keyName]}`),
+            "Valor copiado para a área de transferência.",
+            "success",
+          );
+        } catch (error) {
+          setStatus(
+            document.getElementById(`connection-${keyCardNames[keyName]}`),
+            `Não foi possível copiar: ${error.message}`,
+            "error",
+          );
+        }
+      });
+    });
+
+    async function saveProviderKey(keyName, suppliedValue = null) {
+      const input = keyInputs[keyName];
+      const value = (suppliedValue ?? input.value).trim();
+      if (!value) {
+        setStatus(
+          document.getElementById(`connection-${keyCardNames[keyName]}`),
+          "Informe um valor antes de salvar.",
+          "error",
+        );
+        return;
+      }
+      const payload = keyName === "gateway_token"
+        ? { gateway_token: value }
+        : { [keyName]: value };
+      try {
+        await apiRequest("/api/settings/keys", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        if (gatewayToken) {
-          localStorage.setItem(STORAGE_KEY, gatewayToken);
-          keyInput.value = gatewayToken;
-          document.getElementById("vault-gateway-token").value = "";
+        if (keyName === "gateway_token") {
+          localStorage.setItem(STORAGE_KEY, value);
+          keyInput.value = value;
           showStoredKeyHint();
           startHudTelemetryPolling();
         }
-        document.getElementById("vault-groq-key").value = "";
-        document.getElementById("vault-gemini-key").value = "";
-        renderVaultKeyStatus(data);
+        input.value = "";
+        input.type = "password";
+        await refreshProviderStatus({ showWelcome: false });
+        setStatus(
+          document.getElementById(`connection-${keyCardNames[keyName]}`),
+          "Chave salva no cofre do Windows.",
+          "success",
+        );
       } catch (error) {
-        document.getElementById("key-vault-status").textContent =
-          `Não foi possível salvar as chaves: ${error.message}`;
+        setStatus(
+          document.getElementById(`connection-${keyCardNames[keyName]}`),
+          `Não foi possível salvar: ${error.message}`,
+          "error",
+        );
+      }
+    }
+
+    document.querySelectorAll("[data-save-key]").forEach((button) => {
+      button.addEventListener("click", () => {
+        void saveProviderKey(button.dataset.saveKey);
+      });
+    });
+
+    document.getElementById("key-settings-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      for (const keyName of Object.keys(keyInputs)) {
+        if (keyInputs[keyName].value.trim()) void saveProviderKey(keyName);
       }
     });
+
+    document.getElementById("regenerate-gateway-token").addEventListener("click", async () => {
+      try {
+        await apiRequest("/api/settings/keys", {
+          method: "POST",
+          body: JSON.stringify({ regenerate_gateway_token: true }),
+        });
+        const token = await revealKeyValue("gateway_token");
+        keyInputs.gateway_token.value = token;
+        keyInputs.gateway_token.type = "text";
+        document.querySelector('[data-toggle-key="gateway_token"]').textContent = "Ocultar";
+        localStorage.setItem(STORAGE_KEY, token);
+        keyInput.value = token;
+        showStoredKeyHint();
+        await refreshProviderStatus({ showWelcome: false });
+        setStatus(
+          document.getElementById("connection-gateway"),
+          "Novo token gerado e salvo no cofre.",
+          "success",
+        );
+      } catch (error) {
+        setStatus(
+          document.getElementById("connection-gateway"),
+          `Não foi possível regenerar o token: ${error.message}`,
+          "error",
+        );
+      }
+    });
+
+    document.querySelectorAll("[data-test-provider]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const provider = button.dataset.testProvider;
+        const keyName = {
+          gateway: "gateway_token",
+          groq: "groq_api_key",
+          gemini: "gemini_api_key",
+        }[provider];
+        const payload = { provider };
+        if (keyName && keyInputs[keyName].value.trim()) {
+          payload.api_key = keyInputs[keyName].value.trim();
+        }
+        const statusElement = document.getElementById(`connection-${provider}`);
+        setStatus(statusElement, "Testando conexão...", "");
+        try {
+          const { data } = await apiRequest("/api/settings/keys/test", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          const message = `${data.message}${Number.isFinite(data.latency_ms) ? ` · ${data.latency_ms} ms` : ""}`;
+          setStatus(statusElement, message, data.status === "ok" ? "success" : "error");
+        } catch (error) {
+          setStatus(statusElement, `Falha no teste: ${error.message}`, "error");
+        }
+      });
+    });
+
+    document.getElementById("key-provider-open").addEventListener("click", openProviderSettings);
+    document.getElementById("key-provider-open-sidebar").addEventListener("click", openProviderSettings);
+    document.getElementById("close-provider-settings").addEventListener("click", () => {
+      providerSettingsDialog.close();
+    });
+    document.getElementById("close-welcome").addEventListener("click", () => {
+      sessionStorage.setItem(providerWelcomeDismissedKey, "true");
+      welcomeDialog.close();
+    });
+    document.getElementById("dismiss-welcome").addEventListener("click", () => {
+      sessionStorage.setItem(providerWelcomeDismissedKey, "true");
+      welcomeDialog.close();
+    });
+    document.getElementById("welcome-configure-keys").addEventListener("click", openProviderSettings);
 
     async function initializeGatewaySession() {
       if (!savedKey()) {
@@ -1137,7 +1459,7 @@
                 loadHudHistory(),
                 refreshHudStatus(),
                 refreshHudSystemTelemetry(),
-                refreshVaultKeyStatus(),
+                refreshProviderStatus(),
                 refreshRagStatus(),
               ]);
               startHudTelemetryPolling();
@@ -1146,15 +1468,17 @@
           }
         } catch (error) {
           document.getElementById("hud-status").textContent =
-            `Autenticação automática indisponível: ${error.message}`;
+            `O Gateway local está iniciando a configuração: ${error.message}`;
         }
+        const status = await refreshProviderStatus();
+        if (!status || !status.active_engine) showWelcomeGuide();
         return;
       }
       await Promise.all([
         loadHudHistory(),
         refreshHudStatus(),
         refreshHudSystemTelemetry(),
-        refreshVaultKeyStatus(),
+        refreshProviderStatus(),
         refreshRagStatus(),
       ]);
       startHudTelemetryPolling();

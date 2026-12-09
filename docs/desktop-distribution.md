@@ -21,7 +21,10 @@ No modo de desenvolvimento, os dados permanecem em `.\data`.
 
 O arquivo `.exe` não inclui modelos Ollama nem credenciais de provedores. Para
 usar RAG/LLMs locais, instale e inicie o Ollama separadamente. Configure as
-chaves de provedores pelo painel de chaves do HUD.
+chaves de provedores pelo painel **🔑 Chaves & Provedores** do HUD. Na primeira
+inicialização, o token do Gateway é gerado e guardado automaticamente no
+Keyring; se nenhum motor estiver pronto, o HUD apresenta um guia para configurar
+Groq, Gemini ou Ollama. Consulte [Configuração inicial e provedores](./zero-friction-onboarding.md).
 
 ## Gerar o executável
 

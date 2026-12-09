@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import secrets
 from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -9,6 +10,7 @@ from time import perf_counter, time
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
+import httpx
 import litellm
 from dotenv import load_dotenv
 from fastapi import (
@@ -104,9 +106,11 @@ from app.resilience import (
     ResilienceSettings,
     sanitized_provider_error_code,
 )
-from app.routing import ProviderCandidate
+from app.routing import ProviderCandidate, is_loopback_url
 from app.secrets_manager import (
     SecretStoreUnavailable,
+    get_keyring_secret,
+    get_secret,
     keyring_is_available,
     secret_is_configured,
     set_secret,
@@ -149,17 +153,45 @@ class SettingsKeysUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     gateway_token: str | None = None
+    regenerate_gateway_token: bool = False
+    groq_api_key: str | None = None
+    gemini_api_key: str | None = None
     GROQ_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
 
     @model_validator(mode="after")
     def require_at_least_one_secret(self) -> "SettingsKeysUpdate":
-        if all(
-            value is None
-            for value in (self.gateway_token, self.GROQ_API_KEY, self.GEMINI_API_KEY)
+        if (
+            self.groq_api_key is not None
+            and self.GROQ_API_KEY is not None
+            and self.groq_api_key != self.GROQ_API_KEY
+        ):
+            raise ValueError("Provide only one value for the Groq credential.")
+        if (
+            self.gemini_api_key is not None
+            and self.GEMINI_API_KEY is not None
+            and self.gemini_api_key != self.GEMINI_API_KEY
+        ):
+            raise ValueError("Provide only one value for the Gemini credential.")
+        if self.regenerate_gateway_token and self.gateway_token is not None:
+            raise ValueError("A gateway token cannot be supplied and regenerated together.")
+        if (
+            self.gateway_token is None
+            and self.groq_api_key is None
+            and self.GROQ_API_KEY is None
+            and self.gemini_api_key is None
+            and self.GEMINI_API_KEY is None
+            and not self.regenerate_gateway_token
         ):
             raise ValueError("Provide at least one credential to save.")
         return self
+
+
+class SettingsKeysTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["gateway", "groq", "gemini", "ollama"]
+    api_key: str | None = Field(default=None, max_length=4096)
 
 
 class RagIndexRequest(BaseModel):
@@ -176,6 +208,219 @@ def _settings_keys_status() -> dict[str, bool]:
     }
 
 
+def _ensure_gateway_token() -> None:
+    try:
+        token = get_keyring_secret("gateway_token")
+        if token and token != "change-me":
+            return
+        set_secret("gateway_token", secrets.token_urlsafe(32))
+    except SecretStoreUnavailable:
+        logger.warning(
+            "The gateway token could not be bootstrapped because the system "
+            "credential store is unavailable.",
+            exc_info=True,
+        )
+
+
+def _key_status(name: str, *, reveal: bool) -> dict[str, Any]:
+    try:
+        keyring_value = get_keyring_secret(name)
+    except SecretStoreUnavailable:
+        keyring_value = None
+    effective_value = keyring_value or get_secret(name)
+    configured = secret_is_configured(name)
+    status_data: dict[str, Any] = {
+        "configured": configured,
+        "masked": (
+            f"****{effective_value[-4:]}"
+            if configured and effective_value
+            else None
+        ),
+    }
+    if reveal:
+        status_data["value"] = keyring_value or ""
+    return status_data
+
+
+def _probe_ollama(config: ModelsConfig) -> dict[str, Any]:
+    base_url = config.rag.ollama_base_url.rstrip("/")
+    if not is_loopback_url(base_url):
+        return {
+            "configured": False,
+            "connected": False,
+            "status": "invalid_url",
+            "message": "A URL do Ollama deve apontar para localhost.",
+            "latency_ms": None,
+            "models": [],
+        }
+
+    started_at = perf_counter()
+    try:
+        response = httpx.get(f"{base_url}/api/tags", timeout=1.5)
+    except httpx.TimeoutException:
+        return {
+            "configured": False,
+            "connected": False,
+            "status": "offline",
+            "message": "Ollama não respondeu dentro do tempo limite.",
+            "latency_ms": round((perf_counter() - started_at) * 1000, 1),
+            "models": [],
+        }
+    except httpx.RequestError:
+        return {
+            "configured": False,
+            "connected": False,
+            "status": "offline",
+            "message": "Ollama está offline. Inicie o serviço local para usá-lo.",
+            "latency_ms": round((perf_counter() - started_at) * 1000, 1),
+            "models": [],
+        }
+
+    latency_ms = round((perf_counter() - started_at) * 1000, 1)
+    if response.is_error:
+        return {
+            "configured": False,
+            "connected": False,
+            "status": "error",
+            "message": f"Ollama respondeu com HTTP {response.status_code}.",
+            "latency_ms": latency_ms,
+            "models": [],
+        }
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    raw_models = payload.get("models", []) if isinstance(payload, dict) else []
+    if not isinstance(raw_models, list):
+        raw_models = []
+    models = [
+        item["name"]
+        for item in raw_models
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    ]
+    return {
+        "configured": bool(models),
+        "connected": True,
+        "status": "ok" if models else "no_models",
+        "message": (
+            f"Ollama ativo · {len(models)} modelo(s) disponível(is)."
+            if models
+            else "Ollama está ativo, mas nenhum modelo foi baixado."
+        ),
+        "latency_ms": latency_ms,
+        "models": models,
+    }
+
+
+def _api_settings_keys(
+    config: ModelsConfig,
+    *,
+    reveal: bool = False,
+    reveal_name: str | None = None,
+) -> dict[str, Any]:
+    key_names = {
+        "gateway_token": "gateway_token",
+        "groq_api_key": "GROQ_API_KEY",
+        "gemini_api_key": "GEMINI_API_KEY",
+    }
+    keys: dict[str, Any] = {}
+    for public_name, account_name in key_names.items():
+        include_value = reveal and (
+            reveal_name is None or reveal_name == public_name
+        )
+        keys[public_name] = _key_status(account_name, reveal=include_value)
+
+    ollama = _probe_ollama(config)
+    external_provider_active = any(
+        provider.provider != "ollama"
+        and provider.enabled
+        and provider_credentials_available(provider)
+        for provider in config.providers.values()
+    )
+    return {
+        **keys,
+        "ollama": ollama,
+        "active_engine": external_provider_active or ollama["configured"],
+        "keyring_available": keyring_is_available(),
+    }
+
+
+def _save_settings_keys(
+    body: SettingsKeysUpdate,
+    request: Request,
+    response: Response,
+) -> ModelsConfig:
+    gateway_configured = secret_is_configured("gateway_token")
+    if not gateway_configured and not is_same_origin_loopback_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Initial credential setup is only available to the local HUD.",
+        )
+    if (
+        not gateway_configured
+        and body.gateway_token is None
+        and not body.regenerate_gateway_token
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The initial setup must include a gateway token.",
+        )
+    if not keyring_is_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The system credential store is unavailable.",
+        )
+
+    gateway_token = (
+        secrets.token_urlsafe(32)
+        if body.regenerate_gateway_token
+        else body.gateway_token
+    )
+    groq_key = (
+        body.groq_api_key
+        if body.groq_api_key is not None
+        else body.GROQ_API_KEY
+    )
+    gemini_key = (
+        body.gemini_api_key
+        if body.gemini_api_key is not None
+        else body.GEMINI_API_KEY
+    )
+    credentials = (
+        ("GROQ_API_KEY", groq_key),
+        ("GEMINI_API_KEY", gemini_key),
+        ("gateway_token", gateway_token),
+    )
+    try:
+        for account_name, value in credentials:
+            if value is not None:
+                set_secret(account_name, value)
+    except SecretStoreUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The system credential store could not save the supplied keys.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Credential values must be non-empty and within the supported size.",
+        ) from exc
+
+    if gateway_token is not None and is_same_origin_loopback_request(request):
+        response.set_cookie(
+            key=AUTO_LOGIN_COOKIE,
+            value=gateway_token.strip(),
+            max_age=12 * 60 * 60,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="strict",
+            path="/",
+        )
+
+    return load_models_config()
+
+
 async def _purge_expired_telemetry_on_startup() -> None:
     try:
         retention_days = get_telemetry_retention_days()
@@ -189,6 +434,7 @@ async def _purge_expired_telemetry_on_startup() -> None:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    _ensure_gateway_token()
     application.state.telemetry_purge_task = asyncio.create_task(
         _purge_expired_telemetry_on_startup()
     )
@@ -535,59 +781,147 @@ def settings_keys_status() -> dict[str, bool]:
     return _settings_keys_status()
 
 
+@app.get("/api/settings/keys")
+def api_settings_keys(
+    config: ModelsConfigDependency,
+    reveal: bool = False,
+    reveal_name: Literal["gateway_token", "groq_api_key", "gemini_api_key"] | None = None,
+) -> dict[str, Any]:
+    if reveal and not secret_is_configured("gateway_token"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Revealing credentials requires gateway authentication.",
+        )
+    return _api_settings_keys(config, reveal=reveal, reveal_name=reveal_name)
+
+
+@app.post("/api/settings/keys")
+def api_update_settings_keys(
+    body: SettingsKeysUpdate,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    _save_settings_keys(body, request, response)
+    return {
+        "saved": _settings_keys_status(),
+        "router_reloaded": True,
+    }
+
+
+def _connection_test_result(
+    provider: str,
+    status_text: Literal["ok", "error"],
+    message: str,
+    started_at: float,
+) -> dict[str, Any]:
+    return {
+        "provider": provider,
+        "status": status_text,
+        "message": message,
+        "latency_ms": round((perf_counter() - started_at) * 1000, 1),
+    }
+
+
+def _test_settings_key(body: SettingsKeysTestRequest) -> dict[str, Any]:
+    started_at = perf_counter()
+    if body.provider == "gateway":
+        supplied = (body.api_key or get_secret("gateway_token") or "").strip()
+        stored = get_secret("gateway_token") or ""
+        if supplied and secrets.compare_digest(supplied, stored):
+            return _connection_test_result(
+                "gateway",
+                "ok",
+                "Gateway local autenticado com sucesso.",
+                started_at,
+            )
+        return _connection_test_result(
+            "gateway",
+            "error",
+            "Token do Gateway ausente ou inválido.",
+            started_at,
+        )
+
+    if body.provider == "ollama":
+        result = _probe_ollama(load_models_config())
+        connected = bool(result["connected"])
+        message = result["message"]
+        if connected and not result["configured"]:
+            message = f"{message} Execute `ollama pull llama3.1:8b` para baixar um modelo."
+        return {
+            "provider": "ollama",
+            "status": "ok" if connected else "error",
+            "message": message,
+            "latency_ms": result["latency_ms"],
+        }
+
+    account_name = (
+        "GROQ_API_KEY" if body.provider == "groq" else "GEMINI_API_KEY"
+    )
+    api_key = (body.api_key or get_secret(account_name) or "").strip()
+    if not api_key:
+        return _connection_test_result(
+            body.provider,
+            "error",
+            f"Configure uma chave {body.provider.title()} antes de testar.",
+            started_at,
+        )
+
+    if body.provider == "groq":
+        url = "https://api.groq.com/openai/v1/models"
+        headers = {"Authorization": f"Bearer {api_key}"}
+    else:
+        url = "https://generativelanguage.googleapis.com/v1beta/models"
+        headers = {"x-goog-api-key": api_key}
+    try:
+        response = httpx.get(url, headers=headers, timeout=8.0)
+    except httpx.TimeoutException:
+        return _connection_test_result(
+            body.provider,
+            "error",
+            "A conexão expirou. Verifique a rede e tente novamente.",
+            started_at,
+        )
+    except httpx.RequestError:
+        return _connection_test_result(
+            body.provider,
+            "error",
+            "Não foi possível conectar ao provedor. Verifique a rede.",
+            started_at,
+        )
+    if response.is_error:
+        message = (
+            "A chave foi recusada pelo provedor."
+            if response.status_code in {401, 403}
+            else f"O provedor respondeu com HTTP {response.status_code}."
+        )
+        return _connection_test_result(
+            body.provider,
+            "error",
+            message,
+            started_at,
+        )
+    return _connection_test_result(
+        body.provider,
+        "ok",
+        f"Conexão com {body.provider.title()} validada.",
+        started_at,
+    )
+
+
+@app.post("/api/settings/keys/test")
+def api_test_settings_key_endpoint(
+    body: SettingsKeysTestRequest,
+) -> dict[str, Any]:
+    return _test_settings_key(body)
+
+
 @app.post("/settings/keys")
 def update_settings_keys(
     body: SettingsKeysUpdate,
     request: Request,
     response: Response,
 ) -> dict[str, bool]:
-    gateway_configured = secret_is_configured("gateway_token")
-    if not gateway_configured:
-        if not is_same_origin_loopback_request(request):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Initial credential setup is only available to the local HUD.",
-            )
-        if body.gateway_token is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="The initial setup must include a gateway token.",
-            )
-    if not keyring_is_available():
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The system credential store is unavailable.",
-        )
-
-    try:
-        for account_name, value in (
-            ("GROQ_API_KEY", body.GROQ_API_KEY),
-            ("GEMINI_API_KEY", body.GEMINI_API_KEY),
-            ("gateway_token", body.gateway_token),
-        ):
-            if value is not None:
-                set_secret(account_name, value)
-    except SecretStoreUnavailable as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The system credential store could not save the supplied keys.",
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Credential values must be non-empty and within the supported size.",
-        ) from exc
-
-    if body.gateway_token is not None and is_same_origin_loopback_request(request):
-        response.set_cookie(
-            key=AUTO_LOGIN_COOKIE,
-            value=body.gateway_token.strip(),
-            max_age=12 * 60 * 60,
-            httponly=True,
-            secure=request.url.scheme == "https",
-            samesite="strict",
-            path="/",
-        )
+    _save_settings_keys(body, request, response)
     return _settings_keys_status()
 
 

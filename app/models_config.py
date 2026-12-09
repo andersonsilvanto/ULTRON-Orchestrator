@@ -121,4 +121,11 @@ def load_models_config(path: Path | None = None) -> ModelsConfig:
     config_path = path or ensure_models_config_file()
     with config_path.open(encoding="utf-8") as config_file:
         raw_config = yaml.safe_load(config_file)
-    return ModelsConfig.model_validate(raw_config)
+    config = ModelsConfig.model_validate(raw_config)
+    for provider in config.providers.values():
+        if (
+            provider.api_key_env in {"GROQ_API_KEY", "GEMINI_API_KEY"}
+            and provider_credentials_available(provider)
+        ):
+            provider.enabled = True
+    return config

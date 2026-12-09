@@ -81,3 +81,20 @@ def test_secret_manager_does_not_treat_placeholder_as_configured(
     )
 
     assert secrets_manager.secret_is_configured("gateway_token") is False
+
+
+def test_auto_login_uses_environment_fallback_when_keyring_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.security import get_auto_login_token
+
+    monkeypatch.setenv("GATEWAY_API_KEY", "environment-gateway-token")
+    monkeypatch.setattr(
+        secrets_manager,
+        "_get_backend",
+        lambda: (_ for _ in ()).throw(
+            secrets_manager.SecretStoreUnavailable("unavailable")
+        ),
+    )
+
+    assert get_auto_login_token() == "environment-gateway-token"
