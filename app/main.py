@@ -116,6 +116,7 @@ from app.telemetry.store import (
     TelemetryResult,
     purge_expired_telemetry,
 )
+from rag.local_rag import LocalRAG, LocalRAGError
 from tools.windows_automation import get_system_telemetry
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -150,6 +151,12 @@ class SettingsKeysUpdate(BaseModel):
         ):
             raise ValueError("Provide at least one credential to save.")
         return self
+
+
+class RagIndexRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=4096)
 
 
 def _settings_keys_status() -> dict[str, bool]:
@@ -452,6 +459,46 @@ def dashboard_ui() -> FileResponse:
 @app.get("/system/telemetry")
 def system_telemetry() -> dict[str, Any]:
     return get_system_telemetry()
+
+
+@app.post("/rag/index")
+def index_rag_directory(
+    body: RagIndexRequest,
+    request: Request,
+    config: ModelsConfigDependency,
+) -> dict[str, int]:
+    if not is_same_origin_loopback_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="RAG indexing is only available to the local HUD.",
+        )
+    rag = LocalRAG(
+        embedding_model=config.rag.embedding_model,
+        ollama_base_url=config.rag.ollama_base_url,
+    )
+    try:
+        return rag.index_directory(Path(body.path))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except LocalRAGError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/rag/status")
+def rag_status() -> dict[str, int]:
+    try:
+        return {"total_chunks": LocalRAG().total_chunks()}
+    except LocalRAGError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
 
 
 @app.post("/settings/keys/auto-login")

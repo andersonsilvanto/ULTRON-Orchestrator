@@ -13,6 +13,7 @@ htmlcov/
 *.sqlite3
 *.db
 data/vector_store/
+data/vectordb/
 .context/memory/
 workspace_saida/
 *.pdf

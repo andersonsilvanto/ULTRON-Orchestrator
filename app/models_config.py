@@ -59,11 +59,28 @@ class ProviderConfig(BaseModel):
     privacy_policy_approved: bool = False
 
 
+class RagConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    embedding_model: str = Field(
+        default="nomic-embed-text",
+        min_length=1,
+        max_length=128,
+    )
+    ollama_base_url: str = Field(
+        default="http://localhost:11434",
+        min_length=1,
+        max_length=512,
+    )
+
+
 class ModelsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     aliases: dict[str, AliasConfig] = Field(default_factory=dict)
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
+    rag: RagConfig = Field(default_factory=RagConfig)
 
 
 class VoiceConfig(BaseModel):

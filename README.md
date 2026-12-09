@@ -59,7 +59,8 @@ Blue_Print_API/
 │   └── windows_automation.py # Automação Windows, allowlist e telemetria
 ├── rag/
 │   ├── embeddings.py        # Embeddings locais via Ollama
-│   └── indexer.py           # Indexador CLI para ChromaDB persistido
+│   ├── indexer.py           # Indexador CLI legado para ChromaDB persistido
+│   └── local_rag.py         # Embeddings Ollama e busca incremental com LanceDB
 ├── scripts/
 │   ├── iniciar_orquestradora.bat
 │   └── iniciar_orquestradora.ps1
@@ -161,7 +162,9 @@ Blue_Print_API/
 
    O chat do assistente aceita schemas de function calling do catálogo `tools/`, executa até três chamadas de ferramenta por turno e persiste respostas `role=tool` com seus `tool_call_id` no SQLite. O status transitório `EXECUTING_TOOL` pode ser consultado em `/api/assistant/status/{session_id}` e é exibido pelo HUD.
 
-   Para indexar arquivos locais em ChromaDB, instale o modelo de embeddings com `ollama pull nomic-embed-text` e execute `python -m rag.indexer --path <diretorio>`. A base fica em `data/vector_store/`, não versionada pelo Git; o indexador percorre Markdown, texto, Python e YAML, ignorando diretórios de dependências e cache. No Python 3.15, instale as dependências do lock com `python -m pip install --no-deps -r requirements-dev.lock`: o ChromaDB declara uma dependência no ONNX Runtime que não está disponível para essa versão, mas este indexador usa embeddings do Ollama e não o embedding ONNX padrão.
+   O RAG principal usa LanceDB em `data/vectordb/` e fica ativo por padrão (`rag.enabled` em `config/models.yaml`). Instale o modelo com `ollama pull nomic-embed-text` e indexe uma pasta pelo card **RAG local · LanceDB** no HUD; o estado do índice também está disponível em `GET /rag/status`. A indexação é incremental, percorre `.py`, `.kt`, `.java`, `.md`, `.yaml` e `.txt`, e ignora diretórios de dependências e build. Se Ollama estiver offline, o chat continua sem contexto recuperado. O antigo comando `python -m rag.indexer --path <diretorio>` continua disponível para o índice ChromaDB em `data/vector_store/`.
+
+   No Python 3.15, instale as dependências do lock com `python -m pip install --no-deps -r requirements-dev.lock`: o ChromaDB declara uma dependência no ONNX Runtime que não está disponível para essa versão; os fluxos de RAG deste projeto usam embeddings do Ollama.
 
    As ferramentas locais do Windows são limitadas por `config/skills.yaml`. `open_app` só inicia aliases configurados, sem shell; `open_url` só abre domínios allowlisted, e `search_youtube` monta uma URL de resultados codificada. `get_system_telemetry` fornece CPU, RAM, disco e bateria como tool-call e em `GET /system/telemetry`; o HUD atualiza esses indicadores a cada 15 segundos.
 

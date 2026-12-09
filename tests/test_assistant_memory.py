@@ -20,11 +20,12 @@ from app.assistant.memory import (
 )
 from app.assistant.service import AssistantService, AssistantServiceError
 from app.main import app, get_assistant_service
-from app.models_config import AliasConfig, ModelsConfig, ProviderConfig
+from app.models_config import AliasConfig, ModelsConfig, ProviderConfig, RagConfig
 from app.pipeline.contracts import PipelineRunResponse, TaskSpec, TaskState
 from app.pipeline.supervisor import PipelineSupervisor
 from app.quota import ProviderQuotaManager
 from app.resilience import ProviderHealthRegistry, ResilienceSettings
+from rag.local_rag import OllamaEmbeddingError
 from tools import windows_actions
 
 AUTH_HEADERS = {"Authorization": "Bearer assistant-test-key"}
@@ -898,3 +899,44 @@ def test_session_endpoint_is_authenticated_and_returns_sanitized_history(
     assert denied.status_code == 401
     assert allowed.status_code == 200
     assert "secret-value" not in allowed.text
+
+
+def test_chat_continues_without_context_when_local_ollama_is_offline(
+    assistant_setup: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = assistant_setup["config"]
+    assistant_setup["config"] = config.model_copy(
+        update={"rag": RagConfig(enabled=True)}
+    )
+
+    class OfflineRAG:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def search(self, _query: str, *, top_k: int) -> list[dict[str, object]]:
+            assert top_k == 4
+            raise OllamaEmbeddingError("Ollama is offline.")
+
+    monkeypatch.setattr("app.assistant.service.LocalRAG", OfflineRAG)
+    adapter = Mock(return_value=_response("Normal response without local context."))
+    service = _service(assistant_setup, adapter)
+
+    result = service.chat(
+        AssistantChatRequest(
+            session_id="rag-offline-session",
+            message="How is this project structured?",
+            alias="rapido",
+            data_class="public",
+        )
+    )
+
+    assert result.message == "Normal response without local context."
+    call = adapter.call_args
+    assert "Local RAG context for this turn is unavailable" in "\n".join(
+        message["content"]
+        for message in call.kwargs["messages"]
+        if message["role"] == "system"
+    )
+    tool_names = {tool["function"]["name"] for tool in call.kwargs["tools"]}
+    assert "search_local_knowledge" not in tool_names

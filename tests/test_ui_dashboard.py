@@ -139,6 +139,9 @@ def test_ui_and_root_redirect_load_without_exposing_gateway_secret(
     assert "/settings/keys/auto-login" in ui.text
     assert 'id="hud-system-telemetry"' in ui.text
     assert 'apiRequest("/system/telemetry")' in ui.text
+    assert 'id="rag-index-form"' in ui.text
+    assert 'apiRequest("/rag/index"' in ui.text
+    assert 'apiRequest("/rag/status")' in ui.text
     assert secret not in ui.text
     assert root.status_code == 307
     assert root.headers["location"] == "/ui"

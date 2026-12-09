@@ -32,6 +32,10 @@ aliases:
     - ollama_qwen_coder
     - cerebras_llama
     - openrouter_llama
+rag:
+  enabled: true
+  embedding_model: nomic-embed-text
+  ollama_base_url: http://localhost:11434
 providers:
   gemini_flash:
     provider: gemini
