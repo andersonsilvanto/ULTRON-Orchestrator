@@ -132,7 +132,7 @@ Blue_Print_API/
 
 3. **Instale as dependências**:
    ```bash
-   pip install -r requirements-dev.lock
+   pip install -r requirements.txt
    ```
 
 4. **Configure as variáveis de ambiente**:
@@ -168,7 +168,7 @@ Blue_Print_API/
 
    O RAG principal usa LanceDB em `data/vectordb/` e fica ativo por padrão (`rag.enabled` em `config/models.yaml`). Instale o modelo com `ollama pull nomic-embed-text` e indexe uma pasta pelo card **RAG local · LanceDB** no HUD; o estado do índice também está disponível em `GET /rag/status`. A indexação é incremental, percorre `.py`, `.kt`, `.java`, `.md`, `.yaml` e `.txt`, e ignora diretórios de dependências e build. Se Ollama estiver offline, o chat continua sem contexto recuperado. O antigo comando `python -m rag.indexer --path <diretorio>` continua disponível para o índice ChromaDB em `data/vector_store/`.
 
-   No Python 3.15, instale as dependências do lock com `python -m pip install --no-deps -r requirements-dev.lock`: o ChromaDB declara uma dependência no ONNX Runtime que não está disponível para essa versão; os fluxos de RAG deste projeto usam embeddings do Ollama.
+   No Python 3.15, instale as dependências do lock com `python -m pip install --no-deps -r requirements.txt`: o ChromaDB declara uma dependência no ONNX Runtime que não está disponível para essa versão; os fluxos de RAG deste projeto usam embeddings do Ollama.
 
    As ferramentas locais do Windows são limitadas por `config/skills.yaml`. `open_app` só inicia aliases configurados, sem shell; `open_url` só abre domínios allowlisted, e `search_youtube` monta uma URL de resultados codificada. `get_system_telemetry` fornece CPU, RAM, disco e bateria como tool-call e em `GET /system/telemetry`; o HUD atualiza esses indicadores a cada 15 segundos.
 
@@ -182,6 +182,14 @@ Blue_Print_API/
    Para avaliar sob demanda um provedor configurado, execute `python -m app.evaluator <provider_key> --json`. O utilitário faz chamadas sintéticas para conectividade/autenticação, JSON estruturado e geração de código; não imprime payloads, não executa código gerado e não aprova automaticamente o provedor. As chaves devem estar no ambiente conforme o LiteLLM espera.
 
 ---
+
+## Download & Execução Rápida (Windows 10/11)
+
+Quando uma versão estiver publicada, baixe `ULTRON-Orchestrator.exe` na página [Releases do GitHub](https://github.com/andersonsilvanto/ULTRON-Orchestrator/releases) e execute-o diretamente, de qualquer pasta. O arquivo é autônomo: não requer Python, pasta `dist` ou terminal visível; o ULTRON abre em uma janela desktop.
+
+Na primeira inicialização, o token local é criado no Gerenciador de Credenciais do Windows e o HUD abre sem exigir uma chave externa. Use **🔑 Chaves & Provedores** para cadastrar e testar chaves Groq/Gemini ou seguir o guia para iniciar Ollama localmente. Os dados e configurações do usuário ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`.
+
+Para gerar o executável localmente, clone o repositório, instale as dependências com `python -m pip install -r requirements.txt` e execute `.\scripts\build_exe.ps1` no PowerShell.
 
 ## 🏃 Executando a Aplicação
 

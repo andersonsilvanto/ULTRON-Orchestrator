@@ -4,7 +4,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import webbrowser
 from collections.abc import Callable
 
 import uvicorn
@@ -53,6 +52,23 @@ def _show_error(message: str) -> None:
         logger.error(message)
 
 
+def _open_native_window(url: str) -> None:
+    import webview
+
+    webview.create_window(
+        "ULTRON-Orchestrator",
+        url=url,
+        width=1280,
+        height=850,
+        min_size=(960, 640),
+    )
+    webview.start(debug=False)
+
+
+def _make_server_thread(server: uvicorn.Server) -> threading.Thread:
+    return threading.Thread(target=server.run, daemon=True)
+
+
 def main() -> None:
     log_path = user_data_path("logs", "desktop.log")
     logging.basicConfig(
@@ -60,6 +76,8 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
+    server = None
+    server_thread = None
     try:
         ensure_models_config_file()
         from app.main import app
@@ -76,16 +94,21 @@ def main() -> None:
                 access_log=False,
             )
         )
-        server_thread = threading.Thread(target=server.run, daemon=True)
+        server_thread = _make_server_thread(server)
         server_thread.start()
         _wait_until_ready(base_url, server_thread)
-        webbrowser.open(f"{base_url}/ui", new=1)
-        while server_thread.is_alive():
-            server_thread.join(timeout=1.0)
+        _open_native_window(f"{base_url}/ui")
     except Exception as exc:
         logger.exception("ULTRON desktop startup failed.")
         _show_error(f"Não foi possível iniciar o ULTRON-Orchestrator: {exc}")
         raise SystemExit(1) from exc
+    finally:
+        if server is not None:
+            server.should_exit = True
+        if server_thread is not None:
+            server_thread.join(timeout=10.0)
+            if server_thread.is_alive():
+                logger.error("The ULTRON local server did not stop cleanly.")
 
 
 if __name__ == "__main__":

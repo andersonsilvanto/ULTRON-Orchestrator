@@ -9,8 +9,8 @@ dist\ULTRON-Orchestrator.exe
 
 Para instalar em outro computador Windows 10/11, copie somente esse executável
 e inicie-o. Não é necessário distribuir a pasta `dist`, os arquivos de build ou
-um ZIP. O processo inicia o backend limitado a `127.0.0.1` e abre o HUD no
-navegador padrão.
+um ZIP. O processo inicia o backend limitado a `127.0.0.1` e exibe o HUD em uma
+janela desktop nativa via PyWebView.
 
 O executável contém os recursos padrão de UI e configuração. Na primeira
 inicialização, `config\models.yaml` é copiado para
@@ -18,6 +18,9 @@ inicialização, `config\models.yaml` é copiado para
 nesse arquivo são mantidas como overrides do usuário. Bancos SQLite, estado do
 Pipeline, índices RAG e logs ficam sob `%LOCALAPPDATA%\ULTRON-Orchestrator`.
 No modo de desenvolvimento, os dados permanecem em `.\data`.
+
+O executável usa o WebView2/Edge instalado no Windows; mantenha o runtime
+WebView2 disponível no computador de destino.
 
 O arquivo `.exe` não inclui modelos Ollama nem credenciais de provedores. Para
 usar RAG/LLMs locais, instale e inicie o Ollama separadamente. Configure as
@@ -31,6 +34,7 @@ Groq, Gemini ou Ollama. Consulte [Configuração inicial e provedores](./zero-fr
 No Windows, instale as dependências do projeto no `.venv` e execute:
 
 ```powershell
+python -m pip install -r requirements.txt
 .\scripts\build_exe.ps1
 ```
 

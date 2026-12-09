@@ -263,6 +263,11 @@ def test_launcher_scripts_and_official_document_are_present() -> None:
     assert '$uiUrl = "$gatewayUrl/ui"' in powershell
     assert "Start-Process $uiUrl" in powershell
     assert "!docs/*.pdf" in gitignore
+    assert "/build/" in gitignore
+    assert "/dist/" in gitignore
+    assert "*.spec" in gitignore
+    assert "*.tmp" in gitignore
+    assert "*.sqlite" in gitignore
     assert document_path.is_file()
     assert document_path.stat().st_size > 0
     assert "v3.2" in index
@@ -271,7 +276,10 @@ def test_launcher_scripts_and_official_document_are_present() -> None:
     assert "--clean" in build
     assert "--noconfirm" in build
     assert 'ULTRON-Orchestrator.exe' in build
+    assert "webview.platforms.edgechromium" in build
+    assert "webview.platforms.winforms" in build
     assert "copie somente esse executável" in distribution
+    assert "PyWebView" in distribution
 
     powershell_executable = (
         shutil.which("powershell.exe")

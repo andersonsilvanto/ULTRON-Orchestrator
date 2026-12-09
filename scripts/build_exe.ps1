@@ -27,12 +27,16 @@ $arguments = @(
     "--hidden-import", "rag.retriever",
     "--hidden-import", "tools.windows_actions",
     "--hidden-import", "tools.windows_automation",
+    "--hidden-import", "webview.platforms.edgechromium",
+    "--hidden-import", "webview.platforms.winforms",
     "--collect-all", "chromadb",
     "--collect-all", "keyring",
     "--collect-all", "lancedb",
     "--collect-all", "litellm",
     "--collect-all", "pyarrow",
     "--collect-all", "uvicorn",
+    "--collect-all", "webview",
+    "--collect-all", "pythonnet",
     "--exclude-module", "onnxruntime",
     (Join-Path $repoRoot "launcher_desktop.py")
 )
