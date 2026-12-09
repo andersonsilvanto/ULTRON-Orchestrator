@@ -185,9 +185,14 @@ Blue_Print_API/
 
 ## Download & Execução Rápida (Windows 10/11)
 
-Quando uma versão estiver publicada, baixe `ULTRON-Orchestrator.exe` na página [Releases do GitHub](https://github.com/andersonsilvanto/ULTRON-Orchestrator/releases) e execute-o diretamente, de qualquer pasta. O arquivo é autônomo: não requer Python, pasta `dist` ou terminal visível; o ULTRON abre em uma janela desktop.
+O build local gera até dois arquivos em `dist\`:
 
-Na primeira inicialização, o token local é criado no Gerenciador de Credenciais do Windows e o HUD abre sem exigir uma chave externa. Use **🔑 Chaves & Provedores** para cadastrar e testar chaves Groq/Gemini ou seguir o guia para iniciar Ollama localmente. Os dados e configurações do usuário ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`.
+- `ULTRON-Orchestrator.exe`: versão portátil, sem instalação. Execute-a diretamente de qualquer pasta; não requer Python nem terminal visível.
+- `Setup-ULTRON-Orchestrator.exe`: instalador tradicional, com atalho no Menu Iniciar, opção marcada por padrão para criar ícone na Área de Trabalho e opção de iniciar o app ao concluir. O desinstalador aparece em Aplicativos Instalados e preserva os dados do usuário.
+
+O instalador é compilado automaticamente quando o Inno Setup 6 (`ISCC.exe`) está instalado ou disponível no `PATH`. Sem ele, o build ainda gera o executável portátil e informa como habilitar a criação do instalador.
+
+Quando uma versão for publicada, os arquivos distribuídos estarão na página [Releases do GitHub](https://github.com/andersonsilvanto/ULTRON-Orchestrator/releases). Na primeira inicialização, o token local é criado no Gerenciador de Credenciais do Windows e o HUD abre sem exigir uma chave externa. Use **🔑 Chaves & Provedores** para cadastrar e testar chaves Groq/Gemini ou seguir o guia para iniciar Ollama localmente. Os dados e configurações do usuário ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`; desinstalar o aplicativo não remove essa pasta.
 
 Para gerar o executável localmente, clone o repositório, instale as dependências com `python -m pip install -r requirements.txt` e execute `.\scripts\build_exe.ps1` no PowerShell.
 

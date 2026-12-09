@@ -278,7 +278,7 @@ def test_launcher_scripts_and_official_document_are_present() -> None:
     assert 'ULTRON-Orchestrator.exe' in build
     assert "webview.platforms.edgechromium" in build
     assert "webview.platforms.winforms" in build
-    assert "copie somente esse executável" in distribution
+    assert "copie somente esse arquivo" in distribution
     assert "PyWebView" in distribution
 
     powershell_executable = (

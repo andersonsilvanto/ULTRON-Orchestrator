@@ -15,7 +15,7 @@ O PDF é a especificação oficial da Fase 6 e complementa a referência consoli
 
 ## Distribuição desktop
 
-- [Distribuição desktop Windows 10/11](./desktop-distribution.md) — build onefile, configuração e armazenamento persistente por usuário.
+- [Distribuição desktop Windows 10/11](./desktop-distribution.md) — executável portátil, instalador Inno Setup, configuração e armazenamento persistente por usuário.
 - [Configuração inicial e provedores](./zero-friction-onboarding.md) — cofre do Windows, painel de chaves, testes de conexão e Ollama.
 
 ## Histórico
