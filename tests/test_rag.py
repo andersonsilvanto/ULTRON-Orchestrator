@@ -243,4 +243,7 @@ def test_search_local_knowledge_is_registered_and_validates_inputs() -> None:
 def test_vector_store_directory_is_ignored() -> None:
     gitignore = Path(__file__).resolve().parents[1] / ".gitignore"
 
-    assert "data/vector_store/" in gitignore.read_text(encoding="utf-8")
+    ignored_paths = gitignore.read_text(encoding="utf-8")
+
+    assert "*.sqlite" in ignored_paths
+    assert "data/vector_store/" in ignored_paths

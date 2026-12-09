@@ -12,6 +12,7 @@ __pycache__/
 /dist/
 .coverage
 htmlcov/
+*.sqlite
 *.sqlite3
 *.db
 data/vector_store/
