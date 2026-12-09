@@ -77,6 +77,14 @@ from app.models_config import (
     provider_api_key,
     provider_credentials_available,
 )
+from app.paths import (
+    data_path,
+    resource_path,
+    resource_root,
+    user_data_path,
+    user_data_root,
+    workspace_root,
+)
 from app.pipeline.contracts import (
     ApprovalDecision,
     PipelineApprovalResponse,
@@ -119,14 +127,15 @@ from app.telemetry.store import (
 from rag.local_rag import LocalRAG, LocalRAGError
 from tools.windows_automation import get_system_telemetry
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-UI_FILE = PROJECT_ROOT / "app" / "ui" / "index.html"
+PROJECT_ROOT = resource_root()
+USER_DATA_ROOT = user_data_root()
+UI_FILE = resource_path("app", "ui", "index.html")
 logger = logging.getLogger(__name__)
 telemetry_store = TelemetryStore(
-    PROJECT_ROOT / "data" / "telemetry.sqlite3",
-    allowed_root=PROJECT_ROOT,
+    data_path("telemetry.sqlite3"),
+    allowed_root=USER_DATA_ROOT,
 )
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(user_data_path(".env"))
 provider_health_registry = ProviderHealthRegistry(
     ResilienceSettings.from_environment()
 )
@@ -594,22 +603,22 @@ def list_models(config: ModelsConfigDependency) -> dict[str, Any]:
 
 
 def get_pipeline_supervisor() -> PipelineSupervisor:
-    return PipelineSupervisor()
+    return PipelineSupervisor(user_data_path(".context", "runs"))
 
 
 @lru_cache(maxsize=1)
 def get_assistant_memory_store() -> AssistantMemoryStore:
     return AssistantMemoryStore(
-        PROJECT_ROOT / "data" / "assistant_memory.sqlite3",
-        allowed_root=PROJECT_ROOT,
+        data_path("assistant_memory.sqlite3"),
+        allowed_root=USER_DATA_ROOT,
     )
 
 
 @lru_cache(maxsize=1)
 def get_approved_facts_store() -> ApprovedFactsStore:
     return ApprovedFactsStore(
-        PROJECT_ROOT / ".context" / "memory" / "facts.json",
-        allowed_root=PROJECT_ROOT,
+        user_data_path(".context", "memory", "facts.json"),
+        allowed_root=USER_DATA_ROOT,
     )
 
 
@@ -906,7 +915,7 @@ def run_initial_pipeline(
         gate1_alias=body.gate1_alias,
         gate2_alias=body.gate2_alias,
         sandbox_config=body.sandbox_config,
-        workspace_root=PROJECT_ROOT,
+        workspace_root=workspace_root(),
     )
 
 

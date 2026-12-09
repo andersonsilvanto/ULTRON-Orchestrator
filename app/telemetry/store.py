@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models_config import DataClass
+from app.paths import user_data_root
 
 TelemetryErrorCode = Literal[
     "provider_unavailable",
@@ -16,7 +17,7 @@ TelemetryErrorCode = Literal[
 ]
 
 _TABLE_NAME = "telemetry_events"
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = user_data_root()
 _EXPECTED_COLUMNS = (
     "id",
     "timestamp",

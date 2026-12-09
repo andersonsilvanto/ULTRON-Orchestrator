@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from app.paths import data_path, resource_root
 from rag.embeddings import EmbeddingServiceError, OllamaEmbeddingFunction
 
 CHUNK_SIZE = 800
@@ -17,8 +18,8 @@ IGNORED_DIRECTORIES = frozenset(
     {".git", ".venv", "venv", "__pycache__", "node_modules"}
 )
 SUPPORTED_EXTENSIONS = frozenset({".md", ".txt", ".py", ".yaml"})
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-VECTOR_STORE_PATH = PROJECT_ROOT / "data" / "vector_store"
+PROJECT_ROOT = resource_root()
+VECTOR_STORE_PATH = data_path("vector_store")
 
 
 def split_into_chunks(

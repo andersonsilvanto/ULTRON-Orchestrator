@@ -6,6 +6,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.paths import ensure_models_config_file, project_root
 from app.secrets_manager import get_secret
 
 DEFAULT_TELEMETRY_RETENTION_DAYS = 30
@@ -14,8 +15,8 @@ Tier = Literal["T1", "T2", "T3"]
 DataClass = Literal["public", "internal", "private"]
 
 TIER_RANK: dict[str, int] = {"T1": 3, "T2": 2, "T3": 1}
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-MODELS_CONFIG_PATH = PROJECT_ROOT / "config" / "models.yaml"
+PROJECT_ROOT = project_root()
+MODELS_CONFIG_PATH = ensure_models_config_file()
 
 
 def get_telemetry_retention_days() -> int:
@@ -116,7 +117,8 @@ def provider_api_key(provider: ProviderConfig) -> str | None:
     return get_secret(provider.api_key_env)
 
 
-def load_models_config(path: Path = MODELS_CONFIG_PATH) -> ModelsConfig:
-    with path.open(encoding="utf-8") as config_file:
+def load_models_config(path: Path | None = None) -> ModelsConfig:
+    config_path = path or ensure_models_config_file()
+    with config_path.open(encoding="utf-8") as config_file:
         raw_config = yaml.safe_load(config_file)
     return ModelsConfig.model_validate(raw_config)

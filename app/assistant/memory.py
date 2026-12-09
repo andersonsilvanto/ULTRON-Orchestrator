@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from app.assistant.contracts import MemoryFact, PendingAction, SessionMessage
 from app.models_config import DataClass
+from app.paths import user_data_root
 
 DEFAULT_ASSISTANT_MEMORY_WINDOW = 12
 DEFAULT_ASSISTANT_MEMORY_RETENTION_DAYS = 30
@@ -90,7 +91,7 @@ class AssistantMemoryStore:
         window_size: int | None = None,
         retention_days: int | None = None,
     ) -> None:
-        root = (allowed_root or Path(__file__).resolve().parents[2]).resolve()
+        root = (allowed_root or user_data_root()).resolve()
         path = database_path or root / "data" / "assistant_memory.sqlite3"
         if not path.is_absolute():
             raise AssistantMemoryError("Assistant memory database path must be absolute.")
@@ -515,7 +516,7 @@ class ApprovedFactsStore:
         *,
         allowed_root: Path | None = None,
     ) -> None:
-        root = (allowed_root or Path(__file__).resolve().parents[2]).resolve()
+        root = (allowed_root or user_data_root()).resolve()
         path = facts_path or root / ".context" / "memory" / "facts.json"
         if not path.is_absolute():
             raise AssistantMemoryError("Memory facts path must be absolute.")

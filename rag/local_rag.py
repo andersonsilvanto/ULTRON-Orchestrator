@@ -8,8 +8,9 @@ from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATABASE_PATH = PROJECT_ROOT / "data" / "vectordb"
+from app.paths import data_path
+
+DEFAULT_DATABASE_PATH = data_path("vectordb")
 DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
 TABLE_NAME = "ultron_chunks"

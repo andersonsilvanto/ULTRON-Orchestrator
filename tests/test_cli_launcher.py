@@ -239,6 +239,8 @@ def test_load_gateway_key_reads_explicit_env_file_only(tmp_path: Path) -> None:
 def test_launcher_scripts_and_official_document_are_present() -> None:
     batch_path = PROJECT_ROOT / "scripts" / "iniciar_orquestradora.bat"
     powershell_path = PROJECT_ROOT / "scripts" / "iniciar_orquestradora.ps1"
+    build_path = PROJECT_ROOT / "scripts" / "build_exe.ps1"
+    distribution_doc = PROJECT_ROOT / "docs" / "desktop-distribution.md"
     document_path = (
         PROJECT_ROOT
         / "docs"
@@ -247,6 +249,8 @@ def test_launcher_scripts_and_official_document_are_present() -> None:
 
     batch = batch_path.read_text(encoding="utf-8")
     powershell = powershell_path.read_text(encoding="utf-8")
+    build = build_path.read_text(encoding="utf-8")
+    distribution = distribution_doc.read_text(encoding="utf-8")
     gitignore = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8")
     index = (PROJECT_ROOT / "docs" / "INDEX.md").read_text(encoding="utf-8")
 
@@ -262,6 +266,12 @@ def test_launcher_scripts_and_official_document_are_present() -> None:
     assert document_path.is_file()
     assert document_path.stat().st_size > 0
     assert "v3.2" in index
+    assert "--onefile" in build
+    assert "--windowed" in build
+    assert "--clean" in build
+    assert "--noconfirm" in build
+    assert 'ULTRON-Orchestrator.exe' in build
+    assert "copie somente esse executável" in distribution
 
     powershell_executable = (
         shutil.which("powershell.exe")
@@ -271,19 +281,26 @@ def test_launcher_scripts_and_official_document_are_present() -> None:
     if not Path(powershell_executable).is_file():
         pytest.skip("PowerShell não está disponível para validar o parser.")
 
-    escaped_path = str(powershell_path).replace("'", "''")
-    parser_command = (
-        "$tokens = $null; $errors = $null; "
-        f"[System.Management.Automation.Language.Parser]::ParseFile('{escaped_path}', "
-        "[ref]$tokens, [ref]$errors) | Out-Null; "
-        "if ($errors.Count -gt 0) { "
-        "$errors | ForEach-Object { Write-Error $_.Message }; exit 1 }"
-    )
-    result = subprocess.run(
-        [powershell_executable, "-NoProfile", "-NonInteractive", "-Command", parser_command],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
+    for script_path in (powershell_path, build_path):
+        escaped_path = str(script_path).replace("'", "''")
+        parser_command = (
+            "$tokens = $null; $errors = $null; "
+            f"[System.Management.Automation.Language.Parser]::ParseFile('{escaped_path}', "
+            "[ref]$tokens, [ref]$errors) | Out-Null; "
+            "if ($errors.Count -gt 0) { "
+            "$errors | ForEach-Object { Write-Error $_.Message }; exit 1 }"
+        )
+        result = subprocess.run(
+            [
+                powershell_executable,
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                parser_command,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr

@@ -1,10 +1,11 @@
-from pathlib import Path
 from typing import TypedDict
 
 import yaml
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SKILLS_CONFIG_PATH = PROJECT_ROOT / "config" / "skills.yaml"
+from app.paths import resource_path, resource_root
+
+PROJECT_ROOT = resource_root()
+SKILLS_CONFIG_PATH = resource_path("config", "skills.yaml")
 _SUPPORTED_ACTIONS = frozenset(
     {
         "get_system_metrics",

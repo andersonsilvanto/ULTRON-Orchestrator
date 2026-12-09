@@ -9,6 +9,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from app.models_config import ModelsConfig
+from app.paths import user_data_path
 from app.pipeline.contracts import (
     ApprovalDecision,
     DocumentationProposal,
@@ -79,9 +80,7 @@ class PipelineApprovalConflictError(PipelineStateError):
 
 class PipelineSupervisor:
     def __init__(self, state_dir: Path | None = None) -> None:
-        configured_dir = state_dir or (
-            Path(__file__).resolve().parents[2] / ".context" / "runs"
-        )
+        configured_dir = state_dir or user_data_path(".context", "runs")
         self.state_dir = configured_dir.resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True)
 

@@ -48,6 +48,7 @@ Blue_Print_API/
 │   ├── telemetry/
 │   │   ├── __init__.py
 │   │   └── store.py         # SQLite allowlist para metadados operacionais
+│   ├── paths.py             # Separação de recursos e dados persistentes desktop
 │   ├── cli.py               # Terminal interativo para o Gateway local
 │   └── ui/
 │       └── index.html       # Painel local autocontido, sem Node/npm
@@ -62,8 +63,10 @@ Blue_Print_API/
 │   ├── indexer.py           # Indexador CLI legado para ChromaDB persistido
 │   └── local_rag.py         # Embeddings Ollama e busca incremental com LanceDB
 ├── scripts/
+│   ├── build_exe.ps1
 │   ├── iniciar_orquestradora.bat
 │   └── iniciar_orquestradora.ps1
+├── launcher_desktop.py      # Inicialização do backend e abertura do HUD no Windows
 ├── config/
 │   ├── models.yaml          # Configuração YAML central de aliases e provedores de IA
 │   └── skills.yaml          # Allowlist de domínios, apps e ações locais
@@ -80,7 +83,8 @@ Blue_Print_API/
 │   ├── test_ui_dashboard.py    # Interface, histórico e failover por credencial
 │   └── test_cli_launcher.py    # CLI, launcher e organização documental
 ├── docs/
-│   ├── INDEX.md              # Índice; documento consolidado v3.2 vigente
+│   ├── INDEX.md              # Índice documental
+│   ├── desktop-distribution.md # Empacotamento desktop onefile
 │   └── Documento_Consolidado_Orquestradora_Multiagente_v3_2.pdf
 ├── requirements-dev.lock    # Dependências fixadas do projeto (Lockfile)
 ├── .env.example             # Exemplo de variáveis de ambiente
@@ -338,6 +342,10 @@ Uma chamada de escrita retorna `pending_actions`; para efetivá-la, envie `{"app
 ### 9. CLI ULTRON
 - Inicie a conversa contínua autenticada com `.\.venv\Scripts\python.exe -m app.cli ultron --session-id minha-sessao`. O identificador pode ser reutilizado para recuperar a memória da sessão.
 - Use `--alias` e `--data-class` para escolher uma rota elegível. Ferramentas acionadas e provedor/modelo são exibidos; cada ação pendente pergunta `Confirmar ação? [s/N]` antes de enviar a decisão ao Gateway.
+
+## Distribuição desktop Windows
+
+Execute `.\scripts\build_exe.ps1` no Windows para gerar `dist\ULTRON-Orchestrator.exe` em modo onefile/windowed. Para outros PCs Windows 10/11, distribua somente esse executável — não a pasta `dist` nem um ZIP. Recursos empacotados são somente leitura; SQLite, RAG, estado do Pipeline e overrides de `models.yaml` ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`. Consulte [docs/desktop-distribution.md](./docs/desktop-distribution.md) para detalhes.
 
 ---
 
