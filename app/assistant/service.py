@@ -54,6 +54,7 @@ _READ_TOOLS = {
 }
 _ACTION_TOOLS = {"save_memory_fact", "create_pipeline_task"}
 _MAX_TOOL_CALLS_PER_TURN = 3
+_MAX_PROVIDER_ERROR_LENGTH = 512
 _EXECUTION_STATUS_LOCK = threading.Lock()
 _EXECUTION_STATUSES: dict[str, tuple[str, str | None]] = {}
 logger = logging.getLogger(__name__)
@@ -529,8 +530,22 @@ class AssistantService:
                 if result.error is not None
                 else "invalid_response"
             )
+            candidate = result.candidate
+            provider = self.config.providers[candidate.name]
+            detail = _provider_error_detail(
+                result.error,
+                provider_api_key(provider),
+            )
+            logger.error(
+                "Assistant provider failed after fallback attempts: "
+                "provider=%s model=%s code=%s detail=%s",
+                candidate.name,
+                candidate.target.model,
+                code,
+                detail,
+            )
             raise AssistantServiceError(
-                f"The assistant provider is unavailable ({code}).",
+                f"Assistant provider {candidate.name} failed ({code}): {detail}",
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             ) from result.error
         message = _response_message(result.response)
@@ -869,6 +884,19 @@ class _AssistantCompletion:
 
 def _provider_model(provider: str, model: str) -> str:
     return f"ollama_chat/{model}" if provider == "ollama" else f"{provider}/{model}"
+
+
+def _provider_error_detail(
+    error: Exception | None,
+    api_key: str | None,
+) -> str:
+    if error is None:
+        return "The provider returned no response."
+    detail = sanitize_sensitive_text(str(error))
+    if api_key:
+        detail = detail.replace(api_key, "[REDACTED]")
+    detail = " ".join(detail.split())[:_MAX_PROVIDER_ERROR_LENGTH]
+    return detail or type(error).__name__
 
 
 def _response_message(response: Any) -> Any | None:

@@ -49,7 +49,7 @@ def _config() -> ModelsConfig:
             ),
             "gemini_ready": ProviderConfig(
                 provider="gemini",
-                model="gemini-2.5-flash",
+                model="gemini-3.5-flash-lite",
                 base_url="https://generativelanguage.googleapis.com/v1beta",
                 api_key_env="GEMINI_API_KEY",
                 tier="T1",
@@ -149,7 +149,8 @@ def test_ui_and_root_redirect_load_without_exposing_gateway_secret(
     assert 'id="welcome-dialog"' in ui.text
     assert "Groq API Key (Gratuita)" in ui.text
     assert "Gemini API Key (Gratuita)" in ui.text
-    assert "Cerebras API Key (Gratuita)" in ui.text
+    assert "SambaNova Cloud API Key (Gratuita)" in ui.text
+    assert "Cerebras API Key" not in ui.text
     assert "OpenRouter API Key (Gratuita)" in ui.text
     assert "Ollama Local (Sem Chave)" in ui.text
     assert "/api/settings/keys?reveal=true" in ui.text
@@ -175,7 +176,7 @@ def test_dashboard_requires_auth_and_returns_sanitized_operational_data(
     client, supervisor, store, _ = dashboard_api
     event_id = store.start_event(
         provider="gemini",
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         alias="rapido",
         data_class="public",
     )
@@ -284,9 +285,9 @@ def test_missing_cloud_key_is_skipped_before_provider_call(
 
     assert response.status_code == 200, response.text
     assert response.headers["X-Provider-Name"] == "gemini"
-    assert response.headers["X-Provider-Model"] == "gemini-2.5-flash"
+    assert response.headers["X-Provider-Model"] == "gemini-3.5-flash-lite"
     assert completion.call_count == 1
-    assert completion.call_args.kwargs["model"] == "gemini/gemini-2.5-flash"
+    assert completion.call_args.kwargs["model"] == "gemini/gemini-3.5-flash-lite"
 
 
 def test_dashboard_limits_telemetry_to_latest_twenty(

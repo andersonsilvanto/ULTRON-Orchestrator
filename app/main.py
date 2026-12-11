@@ -112,6 +112,7 @@ from app.secrets_manager import (
     get_keyring_secret,
     get_secret,
     keyring_is_available,
+    remove_retired_credentials,
     secret_is_configured,
     set_secret,
 )
@@ -155,11 +156,11 @@ class SettingsKeysUpdate(BaseModel):
     regenerate_gateway_token: bool = False
     groq_api_key: str | None = None
     gemini_api_key: str | None = None
-    cerebras_api_key: str | None = None
+    sambanova_api_key: str | None = None
     openrouter_api_key: str | None = None
     GROQ_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
-    CEREBRAS_API_KEY: str | None = None
+    SAMBANOVA_API_KEY: str | None = None
     OPENROUTER_API_KEY: str | None = None
 
     @model_validator(mode="after")
@@ -177,11 +178,11 @@ class SettingsKeysUpdate(BaseModel):
         ):
             raise ValueError("Provide only one value for the Gemini credential.")
         if (
-            self.cerebras_api_key is not None
-            and self.CEREBRAS_API_KEY is not None
-            and self.cerebras_api_key != self.CEREBRAS_API_KEY
+            self.sambanova_api_key is not None
+            and self.SAMBANOVA_API_KEY is not None
+            and self.sambanova_api_key != self.SAMBANOVA_API_KEY
         ):
-            raise ValueError("Provide only one value for the Cerebras credential.")
+            raise ValueError("Provide only one value for the SambaNova credential.")
         if (
             self.openrouter_api_key is not None
             and self.OPENROUTER_API_KEY is not None
@@ -196,8 +197,8 @@ class SettingsKeysUpdate(BaseModel):
             and self.GROQ_API_KEY is None
             and self.gemini_api_key is None
             and self.GEMINI_API_KEY is None
-            and self.cerebras_api_key is None
-            and self.CEREBRAS_API_KEY is None
+            and self.sambanova_api_key is None
+            and self.SAMBANOVA_API_KEY is None
             and self.openrouter_api_key is None
             and self.OPENROUTER_API_KEY is None
             and not self.regenerate_gateway_token
@@ -213,7 +214,7 @@ class SettingsKeysTestRequest(BaseModel):
         "gateway",
         "groq",
         "gemini",
-        "cerebras",
+        "sambanova",
         "openrouter",
         "ollama",
     ]
@@ -231,7 +232,7 @@ def _settings_keys_status() -> dict[str, bool]:
         "gateway_token": secret_is_configured("gateway_token"),
         "GROQ_API_KEY": secret_is_configured("GROQ_API_KEY"),
         "GEMINI_API_KEY": secret_is_configured("GEMINI_API_KEY"),
-        "CEREBRAS_API_KEY": secret_is_configured("CEREBRAS_API_KEY"),
+        "SAMBANOVA_API_KEY": secret_is_configured("SAMBANOVA_API_KEY"),
         "OPENROUTER_API_KEY": secret_is_configured("OPENROUTER_API_KEY"),
     }
 
@@ -246,6 +247,17 @@ def _ensure_gateway_token() -> None:
         logger.warning(
             "The gateway token could not be bootstrapped because the system "
             "credential store is unavailable.",
+            exc_info=True,
+        )
+
+
+def _remove_retired_provider_credentials() -> None:
+    try:
+        remove_retired_credentials()
+    except SecretStoreUnavailable:
+        logger.warning(
+            "A retired provider credential could not be removed from the "
+            "Windows Credential Manager.",
             exc_info=True,
         )
 
@@ -351,7 +363,7 @@ def _api_settings_keys(
         "gateway_token": "gateway_token",
         "groq_api_key": "GROQ_API_KEY",
         "gemini_api_key": "GEMINI_API_KEY",
-        "cerebras_api_key": "CEREBRAS_API_KEY",
+        "sambanova_api_key": "SAMBANOVA_API_KEY",
         "openrouter_api_key": "OPENROUTER_API_KEY",
     }
     keys: dict[str, Any] = {}
@@ -417,10 +429,10 @@ def _save_settings_keys(
         if body.gemini_api_key is not None
         else body.GEMINI_API_KEY
     )
-    cerebras_key = (
-        body.cerebras_api_key
-        if body.cerebras_api_key is not None
-        else body.CEREBRAS_API_KEY
+    sambanova_key = (
+        body.sambanova_api_key
+        if body.sambanova_api_key is not None
+        else body.SAMBANOVA_API_KEY
     )
     openrouter_key = (
         body.openrouter_api_key
@@ -430,7 +442,7 @@ def _save_settings_keys(
     credentials = (
         ("GROQ_API_KEY", groq_key),
         ("GEMINI_API_KEY", gemini_key),
-        ("CEREBRAS_API_KEY", cerebras_key),
+        ("SAMBANOVA_API_KEY", sambanova_key),
         ("OPENROUTER_API_KEY", openrouter_key),
         ("gateway_token", gateway_token),
     )
@@ -477,6 +489,7 @@ async def _purge_expired_telemetry_on_startup() -> None:
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     _ensure_gateway_token()
+    _remove_retired_provider_credentials()
     application.state.telemetry_purge_task = asyncio.create_task(
         _purge_expired_telemetry_on_startup()
     )
@@ -902,7 +915,7 @@ def _test_settings_key(body: SettingsKeysTestRequest) -> dict[str, Any]:
     account_name = {
         "groq": "GROQ_API_KEY",
         "gemini": "GEMINI_API_KEY",
-        "cerebras": "CEREBRAS_API_KEY",
+        "sambanova": "SAMBANOVA_API_KEY",
         "openrouter": "OPENROUTER_API_KEY",
     }[body.provider]
     api_key = (body.api_key or get_secret(account_name) or "").strip()
@@ -917,7 +930,7 @@ def _test_settings_key(body: SettingsKeysTestRequest) -> dict[str, Any]:
     provider_urls = {
         "groq": "https://api.groq.com/openai/v1/models",
         "gemini": "https://generativelanguage.googleapis.com/v1beta/models",
-        "cerebras": "https://api.cerebras.ai/v1/models",
+        "sambanova": "https://api.sambanova.ai/v1/models",
         "openrouter": "https://openrouter.ai/api/v1/models",
     }
     url = provider_urls[body.provider]

@@ -26,7 +26,7 @@ _RETRYABLE_EXCEPTION_TYPES = (
 
 @dataclass(frozen=True)
 class ResilienceSettings:
-    max_attempts: int = 3
+    max_attempts: int = 4
     failure_threshold: int = 3
     cooldown_seconds: float = 30.0
     backoff_base_seconds: float = 0.5
@@ -55,7 +55,7 @@ class ResilienceSettings:
     @classmethod
     def from_environment(cls) -> "ResilienceSettings":
         return cls(
-            max_attempts=_positive_int("PROVIDER_MAX_ATTEMPTS", 3),
+            max_attempts=_positive_int("PROVIDER_MAX_ATTEMPTS", 4),
             failure_threshold=_positive_int("PROVIDER_FAILURE_THRESHOLD", 3),
             cooldown_seconds=_positive_float("PROVIDER_COOLDOWN_SECONDS", 30.0),
             backoff_base_seconds=_positive_float(

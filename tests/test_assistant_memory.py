@@ -814,7 +814,25 @@ def test_memory_write_waits_for_explicit_http_confirmation(
 
 def test_pipeline_task_is_not_started_until_explicit_confirmation(
     assistant_setup: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    config = assistant_setup["config"]
+    config.aliases["assistente"] = AliasConfig(
+        min_tier="T3",
+        candidates=["gemini_flash"],
+    )
+    config.providers["gemini_flash"] = ProviderConfig(
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+        base_url="https://generativelanguage.googleapis.com/v1beta",
+        api_key_env="ASSISTANT_TEST_GEMINI_KEY",
+        tier="T1",
+        data_classes=["public", "internal"],
+        enabled=True,
+        privacy_policy_approved=True,
+    )
+    config.providers["ollama"].enabled = False
+    monkeypatch.setenv("ASSISTANT_TEST_GEMINI_KEY", "assistant-gemini-test-key")
     adapter = Mock(
         side_effect=[
             _response(
@@ -842,7 +860,7 @@ def test_pipeline_task_is_not_started_until_explicit_confirmation(
         )
     )
     service = AssistantService(
-        assistant_setup["config"],
+        config,
         assistant_setup["health"],
         assistant_setup["quota"],
         assistant_setup["memory"],
@@ -856,12 +874,18 @@ def test_pipeline_task_is_not_started_until_explicit_confirmation(
         AssistantChatRequest(
             session_id="pipeline-action-session",
             message="Prepare a pipeline task to review the assistant.",
-            alias="rapido",
-            data_class="public",
+            alias="assistente",
+            data_class="internal",
         )
     )
     action = response.pending_actions[0]
     assert action.status == "AGUARDANDO_APROVACAO_HUMANA"
+    assert response.provider_used == "gemini"
+    assert adapter.call_args_list[0].kwargs["model"] == "gemini/gemini-3.5-flash-lite"
+    assert "create_pipeline_task" in {
+        item["function"]["name"]
+        for item in adapter.call_args_list[0].kwargs["tools"]
+    }
     pipeline_executor.assert_not_called()
 
     confirmed = service.confirm_action(action.action_id, approved=True)
@@ -872,6 +896,62 @@ def test_pipeline_task_is_not_started_until_explicit_confirmation(
     task = pipeline_executor.call_args.args[0]
     assert isinstance(task, TaskSpec)
     assert task.allowed_files == ["app/assistant/service.py"]
+
+
+def test_assistant_error_includes_sanitized_provider_cause(
+    assistant_setup: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = assistant_setup["config"]
+    config.aliases["assistente"] = AliasConfig(
+        min_tier="T3",
+        candidates=["gemini_flash"],
+    )
+    config.providers["gemini_flash"] = ProviderConfig(
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+        base_url="https://generativelanguage.googleapis.com/v1beta",
+        api_key_env="ASSISTANT_TEST_GEMINI_KEY",
+        tier="T1",
+        data_classes=["public", "internal"],
+        enabled=True,
+        privacy_policy_approved=True,
+    )
+    config.providers["ollama"].enabled = False
+    api_key = "assistant-gemini-secret"
+    monkeypatch.setenv("ASSISTANT_TEST_GEMINI_KEY", api_key)
+    provider_error = ConnectionError(
+        f"Gemini backend overloaded; api_key={api_key}"
+    )
+    provider_error.status_code = 500
+    service = _service(
+        {**assistant_setup, "config": config},
+        Mock(side_effect=provider_error),
+    )
+    app.dependency_overrides[get_assistant_service] = lambda: service
+    client = TestClient(app)
+
+    try:
+        response = client.post(
+            "/api/assistant/chat",
+            headers=AUTH_HEADERS,
+            json={
+                "session_id": "gemini-error-session",
+                "message": "Respond briefly.",
+                "alias": "assistente",
+                "data_class": "internal",
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(get_assistant_service, None)
+
+    assert response.status_code == 503
+    assert "server_error" in response.text
+    assert "Gemini backend overloaded" in response.text
+    assert api_key not in response.text
+    assert "Gemini backend overloaded" in caplog.text
+    assert api_key not in caplog.text
 
 
 def test_session_endpoint_is_authenticated_and_returns_sanitized_history(

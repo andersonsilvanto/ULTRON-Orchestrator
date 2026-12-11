@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import litellm
 import pytest
+import yaml
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
@@ -379,9 +380,9 @@ def test_provider_failure_returns_sanitized_error_without_echoing_content(
     assert "RuntimeError" not in response.text
     record = read_telemetry(tmp_path / "telemetry.sqlite3")[0]
     assert record["status"] == "error"
-    assert record["attempts"] == 3
+    assert record["attempts"] == 4
     assert record["error_code"] == "provider_unavailable"
-    assert completion.call_count == 3
+    assert completion.call_count == 4
     assert secret_prompt not in str(record)
 
 
@@ -451,16 +452,17 @@ def test_cloud_providers_are_skipped_when_api_keys_are_missing(
     for key in (
         "GEMINI_API_KEY",
         "GROQ_API_KEY",
-        "CEREBRAS_API_KEY",
+        "SAMBANOVA_API_KEY",
         "OPENROUTER_API_KEY",
     ):
         monkeypatch.setenv(key, "")
+
     config = load_models_config()
 
     assert {
         "gemini_flash",
         "groq_llama",
-        "cerebras_llama",
+        "sambanova_oss",
         "openrouter_llama",
         "ollama_qwen_coder",
         "ollama_llama",
@@ -474,13 +476,98 @@ def test_cloud_providers_are_skipped_when_api_keys_are_missing(
     assert error.value.status_code == 503
 
 
+def test_legacy_user_config_migrates_cerebras_to_sambanova(
+    tmp_path: Path,
+) -> None:
+    config_path = Path(__file__).parents[1] / "config" / "models.yaml"
+    legacy = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    legacy["providers"]["gemini_flash"]["model"] = "gemini-2.5-flash"
+    legacy["providers"].pop("sambanova_oss")
+    legacy["providers"]["cerebras_llama"] = {
+        "provider": "cerebras",
+        "model": "llama-3.3-70b",
+        "base_url": "https://api.cerebras.ai/v1",
+        "api_key_env": "CEREBRAS_API_KEY",
+        "tier": "T1",
+        "data_classes": ["public"],
+        "enabled": True,
+        "privacy_policy_approved": False,
+    }
+    legacy["providers"]["gemini_flash"].update(
+        data_classes=["public", "internal"],
+        enabled=False,
+        privacy_policy_approved=False,
+    )
+    legacy["providers"]["openrouter_llama"]["data_classes"] = ["public"]
+    for alias in ("assistente", "jarvis", "rapido", "raciocinio"):
+        legacy["aliases"][alias]["candidates"] = [
+            "groq_llama",
+            "ollama_llama",
+            "gemini_flash",
+            "cerebras_llama",
+        ]
+    old_config_path = tmp_path / "legacy-models.yaml"
+    old_config_path.write_text(
+        yaml.safe_dump(legacy, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    config = load_models_config(old_config_path)
+
+    assert "cerebras_llama" not in config.providers
+    sambanova = config.providers["sambanova_oss"]
+    assert sambanova.provider == "sambanova"
+    assert sambanova.model == "gpt-oss-120b"
+    assert sambanova.base_url == "https://api.sambanova.ai/v1"
+    assert sambanova.api_key_env == "SAMBANOVA_API_KEY"
+    gemini = config.providers["gemini_flash"]
+    assert gemini.model == "gemini-3.5-flash-lite"
+    assert gemini.enabled is True
+    assert gemini.privacy_policy_approved is True
+    assert gemini.data_classes == ["public", "internal", "private"]
+    assert config.providers["openrouter_llama"].data_classes == [
+        "public",
+        "internal",
+    ]
+    for alias in ("assistente", "jarvis", "rapido", "raciocinio"):
+        assert config.aliases[alias].candidates == [
+            "gemini_flash",
+            "groq_llama",
+            "sambanova_oss",
+            "openrouter_llama",
+        ]
+
+
+def test_legacy_gemini_model_is_migrated_without_cerebras(
+    tmp_path: Path,
+) -> None:
+    config_path = Path(__file__).parents[1] / "config" / "models.yaml"
+    legacy = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    legacy["providers"]["gemini_flash"]["model"] = "gemini-2.5-flash"
+    legacy["providers"]["openrouter_llama"]["data_classes"] = ["public"]
+    old_config_path = tmp_path / "legacy-gemini-models.yaml"
+    old_config_path.write_text(
+        yaml.safe_dump(legacy, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    config = load_models_config(old_config_path)
+
+    assert "cerebras_llama" not in config.providers
+    assert config.providers["gemini_flash"].model == "gemini-3.5-flash-lite"
+    assert config.providers["openrouter_llama"].data_classes == [
+        "public",
+        "internal",
+    ]
+
+
 def test_saved_cloud_keys_and_local_ollama_cover_every_public_alias(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cloud_keys = {
         "GROQ_API_KEY",
         "GEMINI_API_KEY",
-        "CEREBRAS_API_KEY",
+        "SAMBANOVA_API_KEY",
         "OPENROUTER_API_KEY",
     }
     for key in cloud_keys:
@@ -491,7 +578,7 @@ def test_saved_cloud_keys_and_local_ollama_cover_every_public_alias(
     for provider_name in (
         "groq_llama",
         "gemini_flash",
-        "cerebras_llama",
+        "sambanova_oss",
         "openrouter_llama",
     ):
         provider = config.providers[provider_name]
@@ -504,6 +591,15 @@ def test_saved_cloud_keys_and_local_ollama_cover_every_public_alias(
         candidate.name
         for candidate in eligible_candidates(config, "local", "private")
     ] == ["ollama_llama", "ollama_qwen_coder"]
+    assert [
+        candidate.name
+        for candidate in eligible_candidates(config, "assistente", "internal")
+    ] == ["gemini_flash", "groq_llama", "sambanova_oss", "openrouter_llama"]
+    assert all(
+        candidate.name not in {"ollama_llama", "ollama_qwen_coder"}
+        for alias in ("assistente", "jarvis", "rapido", "raciocinio")
+        for candidate in eligible_candidates(config, alias, "internal")
+    )
     completion = Mock(
         return_value={
             "choices": [
@@ -532,13 +628,70 @@ def test_saved_cloud_keys_and_local_ollama_cover_every_public_alias(
         }
 
 
+def test_assistente_internal_falls_back_from_gemini_without_ollama(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider_keys = {
+        "GEMINI_API_KEY": "gemini-test-key",
+        "GROQ_API_KEY": "groq-test-key",
+        "SAMBANOVA_API_KEY": "sambanova-test-key",
+        "OPENROUTER_API_KEY": "openrouter-test-key",
+    }
+    for name, value in provider_keys.items():
+        monkeypatch.setenv(name, value)
+    config = load_models_config()
+    completion = Mock(
+        side_effect=[
+            ConnectionError("Gemini temporarily unavailable"),
+            ConnectionError("Groq temporarily unavailable"),
+            ConnectionError("SambaNova temporarily unavailable"),
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "OpenRouter fallback",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        ]
+    )
+    monkeypatch.setattr("app.main.litellm.completion", completion)
+    app.dependency_overrides[load_models_config] = lambda: config
+
+    try:
+        response = client.post(
+            "/v1/chat/completions",
+            headers={**AUTH_HEADERS, "X-Data-Class": "internal"},
+            json={
+                "model": "assistente",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(load_models_config, None)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["choices"][0]["message"]["content"] == (
+        "OpenRouter fallback"
+    )
+    assert [call.kwargs["model"] for call in completion.call_args_list] == [
+        "gemini/gemini-3.5-flash-lite",
+        "groq/openai/gpt-oss-120b",
+        "sambanova/gpt-oss-120b",
+        "openrouter/meta-llama/llama-3.3-70b-instruct:free",
+    ]
+
+
 def test_chat_falls_back_and_logs_provider_error(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv("GROQ_API_KEY", "groq-test-secret")
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-secret")
-    monkeypatch.setenv("CEREBRAS_API_KEY", "")
+    monkeypatch.setenv("SAMBANOVA_API_KEY", "")
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
     config = load_models_config()
     completion = Mock(
@@ -570,7 +723,7 @@ def test_chat_falls_back_and_logs_provider_error(
         app.dependency_overrides.pop(load_models_config, None)
 
     assert response.status_code == 200
-    assert response.headers["X-Provider-Name"] == "gemini"
+    assert response.headers["X-Provider-Name"] == "groq"
     assert completion.call_count == 2
     assert "simulated provider outage" in caplog.text
     assert "groq-test-secret" not in caplog.text

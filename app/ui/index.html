@@ -499,20 +499,20 @@
           </section>
           <section class="provider-key-card">
             <div class="key-card-heading">
-              <h3>Cerebras API Key (Gratuita)</h3>
-              <span id="key-status-cerebras" class="badge">Verificando</span>
+              <h3>SambaNova Cloud API Key (Gratuita)</h3>
+              <span id="key-status-sambanova" class="badge">Verificando</span>
             </div>
-            <p id="key-mask-cerebras" class="muted">Chave para modelos Cerebras.</p>
-            <label for="vault-cerebras-key">API key
-              <input id="vault-cerebras-key" type="password" autocomplete="new-password" maxlength="4096">
+            <p id="key-mask-sambanova" class="muted">Chave para modelos SambaNova Cloud.</p>
+            <label for="vault-sambanova-key">API key
+              <input id="vault-sambanova-key" type="password" autocomplete="new-password" maxlength="4096">
             </label>
             <div class="key-card-actions">
-              <button type="button" class="secondary" data-toggle-key="cerebras_api_key">Mostrar</button>
-              <button type="button" class="secondary" data-copy-key="cerebras_api_key">Copiar</button>
-              <button type="button" data-save-key="cerebras_api_key">Salvar</button>
-              <button type="button" class="secondary" data-test-provider="cerebras">Testar Conexão</button>
+              <button type="button" class="secondary" data-toggle-key="sambanova_api_key">Mostrar</button>
+              <button type="button" class="secondary" data-copy-key="sambanova_api_key">Copiar</button>
+              <button type="button" data-save-key="sambanova_api_key">Salvar</button>
+              <button type="button" class="secondary" data-test-provider="sambanova">Testar Conexão</button>
             </div>
-            <p id="connection-cerebras" class="status-line key-card-status" role="status"></p>
+            <p id="connection-sambanova" class="status-line key-card-status" role="status"></p>
           </section>
           <section class="provider-key-card">
             <div class="key-card-heading">
@@ -1219,14 +1219,14 @@
       gateway_token: document.getElementById("vault-gateway-token"),
       groq_api_key: document.getElementById("vault-groq-key"),
       gemini_api_key: document.getElementById("vault-gemini-key"),
-      cerebras_api_key: document.getElementById("vault-cerebras-key"),
+      sambanova_api_key: document.getElementById("vault-sambanova-key"),
       openrouter_api_key: document.getElementById("vault-openrouter-key"),
     };
     const keyCardNames = {
       gateway_token: "gateway",
       groq_api_key: "groq",
       gemini_api_key: "gemini",
-      cerebras_api_key: "cerebras",
+      sambanova_api_key: "sambanova",
       openrouter_api_key: "openrouter",
     };
     const providerWelcomeDismissedKey = "ultron.providerWelcomeDismissed";
@@ -1469,7 +1469,7 @@
           gateway: "gateway_token",
           groq: "groq_api_key",
           gemini: "gemini_api_key",
-          cerebras: "cerebras_api_key",
+          sambanova: "sambanova_api_key",
           openrouter: "openrouter_api_key",
         }[provider];
         const payload = { provider };

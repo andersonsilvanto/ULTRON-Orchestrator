@@ -2,16 +2,16 @@ aliases:
   raciocinio:
     min_tier: T1
     candidates:
-    - groq_llama
     - gemini_flash
-    - cerebras_llama
+    - groq_llama
+    - sambanova_oss
     - openrouter_llama
   rapido:
     min_tier: T2
     candidates:
-    - groq_llama
     - gemini_flash
-    - cerebras_llama
+    - groq_llama
+    - sambanova_oss
     - openrouter_llama
   local:
     min_tier: T3
@@ -21,20 +21,16 @@ aliases:
   assistente:
     min_tier: T3
     candidates:
-    - groq_llama
     - gemini_flash
-    - ollama_llama
-    - ollama_qwen_coder
-    - cerebras_llama
+    - groq_llama
+    - sambanova_oss
     - openrouter_llama
   jarvis:
     min_tier: T3
     candidates:
-    - groq_llama
     - gemini_flash
-    - ollama_llama
-    - ollama_qwen_coder
-    - cerebras_llama
+    - groq_llama
+    - sambanova_oss
     - openrouter_llama
 rag:
   enabled: true
@@ -43,15 +39,16 @@ rag:
 providers:
   gemini_flash:
     provider: gemini
-    model: gemini-2.5-flash
+    model: gemini-3.5-flash-lite
     base_url: https://generativelanguage.googleapis.com/v1beta
     api_key_env: GEMINI_API_KEY
     tier: T1
     data_classes:
     - public
     - internal
-    enabled: false
-    privacy_policy_approved: false
+    - private
+    enabled: true
+    privacy_policy_approved: true
   groq_llama:
     provider: groq
     model: openai/gpt-oss-120b
@@ -63,15 +60,16 @@ providers:
     - internal
     enabled: true
     privacy_policy_approved: false
-  cerebras_llama:
-    provider: cerebras
-    model: llama-3.3-70b
-    base_url: https://api.cerebras.ai/v1
-    api_key_env: CEREBRAS_API_KEY
+  sambanova_oss:
+    provider: sambanova
+    model: gpt-oss-120b
+    base_url: https://api.sambanova.ai/v1
+    api_key_env: SAMBANOVA_API_KEY
     tier: T1
     data_classes:
     - public
-    enabled: true
+    - internal
+    enabled: false
     privacy_policy_approved: false
   openrouter_llama:
     provider: openrouter
@@ -81,6 +79,7 @@ providers:
     tier: T1
     data_classes:
     - public
+    - internal
     enabled: true
     privacy_policy_approved: false
   ollama_qwen_coder:

@@ -1,7 +1,7 @@
 import os
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,6 +10,12 @@ from app.paths import ensure_models_config_file, project_root
 from app.secrets_manager import get_secret
 
 DEFAULT_TELEMETRY_RETENTION_DAYS = 30
+_PRIMARY_CLOUD_CANDIDATES = (
+    "gemini_flash",
+    "groq_llama",
+    "sambanova_oss",
+    "openrouter_llama",
+)
 
 Tier = Literal["T1", "T2", "T3"]
 DataClass = Literal["public", "internal", "private"]
@@ -117,10 +123,65 @@ def provider_api_key(provider: ProviderConfig) -> str | None:
     return get_secret(provider.api_key_env)
 
 
+def _migrate_legacy_provider_config(raw_config: Any) -> Any:
+    if not isinstance(raw_config, dict):
+        return raw_config
+    providers = raw_config.get("providers")
+    if not isinstance(providers, dict):
+        return raw_config
+
+    retired_cerebras = "cerebras_llama" in providers
+    if retired_cerebras:
+        providers.pop("cerebras_llama")
+        providers.setdefault(
+            "sambanova_oss",
+            {
+                "provider": "sambanova",
+                "model": "gpt-oss-120b",
+                "base_url": "https://api.sambanova.ai/v1",
+                "api_key_env": "SAMBANOVA_API_KEY",
+                "tier": "T1",
+                "data_classes": ["public", "internal"],
+                "enabled": False,
+                "privacy_policy_approved": False,
+            },
+        )
+
+    gemini = providers.get("gemini_flash")
+    gemini_model_migrated = False
+    if isinstance(gemini, dict):
+        if gemini.get("model") == "gemini-2.5-flash":
+            gemini["model"] = "gemini-3.5-flash-lite"
+            gemini_model_migrated = True
+        if retired_cerebras:
+            gemini["data_classes"] = ["public", "internal", "private"]
+            gemini["enabled"] = True
+            gemini["privacy_policy_approved"] = True
+
+    if retired_cerebras or gemini_model_migrated:
+        openrouter = providers.get("openrouter_llama")
+        if isinstance(openrouter, dict):
+            data_classes = openrouter.get("data_classes")
+            if isinstance(data_classes, list) and "internal" not in data_classes:
+                data_classes.append("internal")
+
+    if retired_cerebras:
+        aliases = raw_config.get("aliases")
+        if isinstance(aliases, dict):
+            candidates = [
+                name for name in _PRIMARY_CLOUD_CANDIDATES if name in providers
+            ]
+            for alias_name in ("assistente", "jarvis", "rapido", "raciocinio"):
+                alias = aliases.get(alias_name)
+                if isinstance(alias, dict):
+                    alias["candidates"] = candidates.copy()
+    return raw_config
+
+
 def load_models_config(path: Path | None = None) -> ModelsConfig:
     config_path = path or ensure_models_config_file()
     with config_path.open(encoding="utf-8") as config_file:
-        raw_config = yaml.safe_load(config_file)
+        raw_config = _migrate_legacy_provider_config(yaml.safe_load(config_file))
     config = ModelsConfig.model_validate(raw_config)
     for provider in config.providers.values():
         if (
@@ -128,7 +189,7 @@ def load_models_config(path: Path | None = None) -> ModelsConfig:
             in {
                 "GROQ_API_KEY",
                 "GEMINI_API_KEY",
-                "CEREBRAS_API_KEY",
+                "SAMBANOVA_API_KEY",
                 "OPENROUTER_API_KEY",
             }
             and provider_credentials_available(provider)

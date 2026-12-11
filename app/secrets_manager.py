@@ -15,9 +15,10 @@ _SECRET_ENV_NAMES: Final = {
     "gateway_token": "GATEWAY_API_KEY",
     "GROQ_API_KEY": "GROQ_API_KEY",
     "GEMINI_API_KEY": "GEMINI_API_KEY",
-    "CEREBRAS_API_KEY": "CEREBRAS_API_KEY",
+    "SAMBANOVA_API_KEY": "SAMBANOVA_API_KEY",
     "OPENROUTER_API_KEY": "OPENROUTER_API_KEY",
 }
+_RETIRED_SECRET_ACCOUNT_NAMES: Final = frozenset({"CEREBRAS_API_KEY"})
 _KEYRING_ACCOUNT_NAMES: Final = frozenset(_SECRET_ENV_NAMES)
 _ACCOUNT_BY_ENV_NAME: Final = {
     env_name: account_name
@@ -97,6 +98,22 @@ def set_secret(account_name: str, value: str) -> None:
         raise SecretStoreUnavailable(
             "The system credential store could not save this credential."
         ) from exc
+
+
+def remove_retired_credentials() -> tuple[str, ...]:
+    backend = _get_backend()
+    removed: list[str] = []
+    for account_name in _RETIRED_SECRET_ACCOUNT_NAMES:
+        try:
+            if backend.get_password(SERVICE_NAME, account_name) is None:
+                continue
+            backend.delete_password(SERVICE_NAME, account_name)
+        except _KEYRING_ERRORS as exc:
+            raise SecretStoreUnavailable(
+                "The system credential store could not remove a retired credential."
+            ) from exc
+        removed.append(account_name)
+    return tuple(removed)
 
 
 def secret_is_configured(name: str) -> bool:

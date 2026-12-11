@@ -25,6 +25,9 @@ class _MemoryKeyring:
     def set_password(self, service: str, account: str, value: str) -> None:
         self.credentials[(service, account)] = value
 
+    def delete_password(self, service: str, account: str) -> None:
+        self.credentials.pop((service, account), None)
+
 
 @pytest.fixture
 def keyring_client(
@@ -33,21 +36,37 @@ def keyring_client(
     monkeypatch.setenv("GATEWAY_API_KEY", GATEWAY_TOKEN)
     monkeypatch.setenv("GROQ_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("CEREBRAS_API_KEY", "")
+    monkeypatch.setenv("SAMBANOVA_API_KEY", "")
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
     keyring = _MemoryKeyring()
     monkeypatch.setattr(secrets_manager, "_get_backend", lambda: keyring)
     yield TestClient(main.app), keyring
 
 
+def test_retired_cerebras_credential_is_removed_from_keyring(
+    keyring_client: tuple[TestClient, _MemoryKeyring],
+) -> None:
+    _, keyring = keyring_client
+    keyring.set_password("ULTRON-Orchestrator", "CEREBRAS_API_KEY", "retired-key")
+    keyring.set_password("ULTRON-Orchestrator", "SAMBANOVA_API_KEY", "current-key")
+
+    main._remove_retired_provider_credentials()
+
+    assert keyring.get_password("ULTRON-Orchestrator", "CEREBRAS_API_KEY") is None
+    assert keyring.get_password("ULTRON-Orchestrator", "SAMBANOVA_API_KEY") == (
+        "current-key"
+    )
+
+
 def test_settings_endpoints_store_credentials_and_return_only_status(
     keyring_client: tuple[TestClient, _MemoryKeyring],
 ) -> None:
-    client, _ = keyring_client
+    client, keyring = keyring_client
     secrets_to_save = {
         "gateway_token": "rotated-gateway-token",
         "GROQ_API_KEY": "groq-secret-value",
         "GEMINI_API_KEY": "gemini-secret-value",
+        "SAMBANOVA_API_KEY": "sambanova-secret-value",
     }
 
     response = client.post(
@@ -61,7 +80,7 @@ def test_settings_endpoints_store_credentials_and_return_only_status(
         "gateway_token": True,
         "GROQ_API_KEY": True,
         "GEMINI_API_KEY": True,
-        "CEREBRAS_API_KEY": False,
+        "SAMBANOVA_API_KEY": True,
         "OPENROUTER_API_KEY": False,
     }
     assert all(value not in response.text for value in secrets_to_save.values())
@@ -81,6 +100,9 @@ def test_settings_endpoints_store_credentials_and_return_only_status(
     )
     assert provider_api_key(groq_provider) == "groq-secret-value"
     assert provider_credentials_available(groq_provider) is True
+    assert keyring.get_password("ULTRON-Orchestrator", "SAMBANOVA_API_KEY") == (
+        "sambanova-secret-value"
+    )
     unauthorized = client.get(
         "/settings/keys/status",
         headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
@@ -135,7 +157,7 @@ def test_local_hud_can_bootstrap_keyring_and_use_http_only_auto_login(
     monkeypatch.setenv("GATEWAY_API_KEY", "")
     monkeypatch.setenv("GROQ_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("CEREBRAS_API_KEY", "")
+    monkeypatch.setenv("SAMBANOVA_API_KEY", "")
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
     keyring = _MemoryKeyring()
     monkeypatch.setattr(secrets_manager, "_get_backend", lambda: keyring)
@@ -173,7 +195,7 @@ def test_local_hud_can_bootstrap_keyring_and_use_http_only_auto_login(
         "gateway_token": True,
         "GROQ_API_KEY": True,
         "GEMINI_API_KEY": False,
-        "CEREBRAS_API_KEY": False,
+        "SAMBANOVA_API_KEY": False,
         "OPENROUTER_API_KEY": False,
     }
 
@@ -429,7 +451,7 @@ def test_api_settings_save_reloads_and_activates_gemini_provider(
     [
         ("groq_api_key", "GROQ_API_KEY", "groq_llama"),
         ("gemini_api_key", "GEMINI_API_KEY", "gemini_flash"),
-        ("cerebras_api_key", "CEREBRAS_API_KEY", "cerebras_llama"),
+        ("sambanova_api_key", "SAMBANOVA_API_KEY", "sambanova_oss"),
         ("openrouter_api_key", "OPENROUTER_API_KEY", "openrouter_llama"),
     ],
 )
@@ -501,6 +523,11 @@ def test_api_settings_can_regenerate_gateway_token(
             "https://generativelanguage.googleapis.com/v1beta/models",
             ("x-goog-api-key", "provider-test-secret"),
         ),
+        (
+            "sambanova",
+            "https://api.sambanova.ai/v1/models",
+            ("Authorization", "Bearer provider-test-secret"),
+        ),
     ],
 )
 def test_provider_connection_test_returns_latency_without_echoing_key(
@@ -571,7 +598,7 @@ def test_local_status_remains_available_if_keyring_bootstrap_is_unavailable(
     monkeypatch.setenv("GATEWAY_API_KEY", "")
     monkeypatch.setenv("GROQ_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("CEREBRAS_API_KEY", "")
+    monkeypatch.setenv("SAMBANOVA_API_KEY", "")
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
     monkeypatch.setattr(
         secrets_manager,

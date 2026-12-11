@@ -145,7 +145,7 @@ Blue_Print_API/
    GATEWAY_API_KEY=sua-chave-secreta-aqui
    GEMINI_API_KEY=
    GROQ_API_KEY=
-   CEREBRAS_API_KEY=
+   SAMBANOVA_API_KEY=
    OPENROUTER_API_KEY=
    TELEMETRY_RETENTION_DAYS=30
    ASSISTANT_MEMORY_WINDOW_MESSAGES=12
@@ -153,14 +153,14 @@ Blue_Print_API/
    VOICE_TTS_ENGINE=edge_tts
    VOICE_TTS_NAME=pt-BR-AntonioNeural
    VOICE_STT_ENGINE=browser
-   PROVIDER_MAX_ATTEMPTS=3
+   PROVIDER_MAX_ATTEMPTS=4
    PROVIDER_FAILURE_THRESHOLD=3
    PROVIDER_COOLDOWN_SECONDS=30
    PROVIDER_BACKOFF_BASE_SECONDS=0.5
    PROVIDER_BACKOFF_MAX_SECONDS=8
    ```
    A telemetria é removida automaticamente na inicialização quando ultrapassa o prazo configurado (30 dias por padrão).
-   As chamadas ao provedor tentam no máximo três vezes, respeitam `Retry-After` para HTTP 429 e aplicam backoff exponencial com jitter para falhas transitórias. Provedores com falhas consecutivas entram em cooldown temporário; esses limites podem ser ajustados pelas variáveis acima. As chaves cloud são opcionais: se vazias ou ausentes, o Gateway ignora o candidato sem revelar a variável nem tentar chamá-lo. Ollama local não exige chave.
+   As chamadas ao provedor tentam até quatro candidatos, respeitam `Retry-After` para HTTP 429 e aplicam backoff exponencial com jitter para falhas transitórias. Provedores com falhas consecutivas entram em cooldown temporário; esses limites podem ser ajustados pelas variáveis acima. As chaves cloud são opcionais: se vazias ou ausentes, o Gateway ignora o candidato sem revelar a variável nem tentar chamá-lo. Ollama local não exige chave.
 
    O assistente mantém as últimas 12 mensagens por sessão em `data/assistant_memory.sqlite3`, com retenção configurável de 30 dias. Fatos de longo prazo só são gravados após aprovação explícita e ficam em `.context/memory/facts.json`, diretório ignorado pelo Git. Classes de dados `private` e sessões que já contiveram dados privados usam somente o alias local e falham fechadas se Ollama não estiver elegível. Ferramentas de leitura são executadas automaticamente; gravação de fatos e criação de tarefas do Pipeline geram ações pendentes que exigem confirmação.
 
@@ -173,9 +173,9 @@ Blue_Print_API/
    As ferramentas locais do Windows são limitadas por `config/skills.yaml`. `open_app` só inicia aliases configurados, sem shell; `open_url` só abre domínios allowlisted, e `search_youtube` monta uma URL de resultados codificada. `get_system_telemetry` fornece CPU, RAM, disco e bateria como tool-call e em `GET /system/telemetry`; o HUD atualiza esses indicadores a cada 15 segundos.
 
 5. **Ajuste o arquivo de configuração de modelos (`config/models.yaml`)**:
-   A configuração padrão contém os aliases `raciocinio` (T1), `rapido` (T2), `local` (T3), `assistente` e `jarvis`, com candidatos Gemini, Groq, Cerebras, OpenRouter e dois modelos Ollama locais. O pool de nuvem só aceita `public`; os modelos Ollama aceitam `public`, `internal` e `private`. Para conteúdo `internal` ou `private`, selecione um alias que admita Ollama (`local`, `assistente` ou `jarvis`); uma sessão que já conteve dados `private` permanece local mesmo que uma mensagem posterior venha marcada como `public`. O roteador falha fechadamente quando não há candidato que atenda classe de dados e tier. A chave associada por `api_key_env` precisa estar preenchida no ambiente para que o candidato cloud participe do roteamento. Disponibilidade, preços e limites gratuitos dependem do fornecedor e podem mudar; a configuração não certifica nem garante cotas gratuitas.
+   Os aliases `assistente`, `jarvis`, `rapido` e `raciocinio` tentam Gemini (`gemini-3.5-flash-lite`) primeiro, seguido por Groq, SambaNova Cloud e OpenRouter. Ollama fica isolado no alias `local`; indisponibilidade do serviço local não interrompe os aliases de assistente. Gemini está aprovado para `public`, `internal` e `private`; Groq, SambaNova e OpenRouter aceitam `public` e `internal`; Ollama aceita as três classes somente no alias `local`. A política do Gateway continua bloqueando o envio remoto de dados `private` e mantém sessões privadas no Ollama local. Uma sessão que já conteve dados `private` permanece local mesmo que uma mensagem posterior venha marcada como `public`. O roteador falha fechadamente quando não há candidato que atenda classe de dados e tier. As chaves cloud são armazenadas no Cofre do Windows e habilitam/aprovam automaticamente seus provedores; Gemini e Ollama vêm habilitados e aprovados na configuração padrão. Disponibilidade, preços e limites gratuitos dependem do fornecedor e podem mudar; a configuração não certifica nem garante cotas gratuitas.
 
-   Cada provedor aceita `rpm_limit`, `rpd_limit`, `max_tokens_per_request`, `last_validated` e `privacy_policy_approved`. Os limites omitidos usam tetos locais conservadores de 60 requisições/minuto, 1000/dia e 4096 tokens por requisição; eles não representam cotas verificadas do fornecedor. Registre a data e a aprovação de política somente após revisão humana.
+   Cada provedor aceita `rpm_limit`, `rpd_limit`, `max_tokens_per_request`, `last_validated` e `privacy_policy_approved`. Os limites omitidos usam tetos locais conservadores de 60 requisições/minuto, 1000/dia e 4096 tokens por requisição; eles não representam cotas verificadas do fornecedor. O sistema aprova automaticamente provedores cloud ao salvar suas chaves no Cofre, conforme a configuração desta versão.
 
    As chamadas são contabilizadas por provedor/modelo em janelas UTC de minuto e dia. Quando não há cota configurada disponível, a API responde HTTP 429 com `BLOQUEADA_POR_COTA` e não rebaixa o tier.
 
@@ -192,21 +192,22 @@ O build local gera até dois arquivos em `dist\`:
 
 O instalador é compilado automaticamente quando o Inno Setup 6 (`ISCC.exe`) está instalado ou disponível no `PATH`. Sem ele, o build ainda gera o executável portátil e informa como habilitar a criação do instalador.
 
-Quando uma versão for publicada, os arquivos distribuídos estarão na página [Releases do GitHub](https://github.com/andersonsilvanto/ULTRON-Orchestrator/releases). Na primeira inicialização, o token local é criado no Gerenciador de Credenciais do Windows e o HUD abre sem exigir uma chave externa. Use **🔑 Chaves & Provedores** para cadastrar e testar chaves Groq/Gemini ou seguir o guia para iniciar Ollama localmente. Os dados e configurações do usuário ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`; desinstalar o aplicativo não remove essa pasta.
+Quando uma versão for publicada, os arquivos distribuídos estarão na página [Releases do GitHub](https://github.com/andersonsilvanto/ULTRON-Orchestrator/releases). Na primeira inicialização, o token local é criado no Gerenciador de Credenciais do Windows e o HUD abre sem exigir uma chave externa. Use **🔑 Chaves & Provedores** para cadastrar e testar chaves Groq, Gemini, SambaNova Cloud ou OpenRouter, ou siga o guia para iniciar Ollama localmente. Os dados e configurações do usuário ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`; desinstalar o aplicativo não remove essa pasta.
 
 ### Correções deste ciclo e atualização segura
 
 O histórico técnico desta release está em [CHANGELOG_RELEASE.md](./CHANGELOG_RELEASE.md).
 
-Este ciclo corrige três causas de falhas de inicialização e roteamento:
+Este ciclo corrige inicialização, roteamento e disponibilidade dos provedores:
 
 1. **Gateway vazio após reabrir o aplicativo:** a interface não iniciava automaticamente o `POST /settings/keys/auto-login` local e o estado do navegador podia divergir do Gerenciador de Credenciais do Windows (`keyring`). Agora o HUD recupera o token local no carregamento e sincroniza o campo **GATE**, o modal **Chaves & Provedores** e o `Authorization: Bearer` das chamadas seguintes.
-2. **Aliases sem provedor elegível (`model_unavailable`):** os provedores locais podiam iniciar desativados ou sem `privacy_policy_approved`; salvar uma chave de nuvem também não ativava necessariamente esse provedor. Ollama agora vem habilitado e aprovado para as classes de dados configuradas. Ao salvar uma chave de nuvem, o respectivo provedor é habilitado e aprovado na configuração ativa.
-3. **Ollama indisponível e recursos ausentes no executável:** o conector LiteLLM precisa do prefixo de modelo e `base_url` do Ollama corretos; recursos empacotados também precisam ser resolvidos a partir de `_MEIPASS`, em vez do diretório de trabalho. O roteamento agora passa as opções Ollama corretamente, registra falhas de provedor e separa os recursos somente de leitura dos dados graváveis do usuário. O modo CPU evita a falha de memória Vulkan observada no teste real com `llama3.1:8b`.
+2. **Gemini e fallback principal:** aliases de assistente agora priorizam `gemini-3.5-flash-lite`. O teste real identificou que `gemini-2.5-flash` retorna HTTP 404 para contas novas; configurações existentes são migradas. Groq, SambaNova Cloud e OpenRouter seguem em fallback, sem depender de Ollama.
+3. **Provedor inelegível ou Cerebras descontinuado:** políticas não aprovadas impediam candidatos de rotearem, mesmo com credenciais presentes. Ao salvar uma chave cloud, o provedor correspondente é habilitado e aprovado na configuração ativa. Cerebras foi removido por falta de tier gratuito recorrente e substituído por `sambanova_oss` (SambaNova Cloud).
+4. **Ollama indisponível e recursos ausentes no executável:** o conector LiteLLM precisa do prefixo de modelo e `base_url` do Ollama corretos; recursos empacotados também precisam ser resolvidos a partir de `_MEIPASS`, em vez do diretório de trabalho. Ollama permanece isolado no alias `local`; o roteamento passa suas opções corretamente, registra falhas e separa recursos somente de leitura dos dados graváveis do usuário. O modo CPU evita a falha de memória Vulkan observada no teste real com `llama3.1:8b`.
 
 **Atualizar sem conflito:** feche todas as instâncias do ULTRON antes de atualizar. Para uma instalação anterior feita pelo instalador, execute o novo `Setup-ULTRON-Orchestrator.exe` e mantenha o diretório de instalação existente; o instalador atualiza o mesmo aplicativo. Para a versão portátil, feche o aplicativo e substitua o executável no local onde ele é usado. Não é necessário apagar a pasta `%LOCALAPPDATA%\ULTRON-Orchestrator`: ela mantém as configurações, o estado e os dados do usuário.
 
-**Configurar as chaves uma vez:** na primeira execução, o token do Gateway é criado no Cofre do Windows e o HUD faz login local automaticamente. Abra **🔑 Chaves & Provedores**, salve cada chave Groq, Gemini, Cerebras ou OpenRouter e use **Testar Conexão** para validá-la. As chaves salvas habilitam os provedores para o fallback automático. Para uso local, inicie o Ollama e confirme que o modelo necessário está instalado (por exemplo, `ollama pull llama3.1:8b`); não é necessária uma chave de nuvem para usar os provedores locais.
+**Configurar as chaves uma vez:** na primeira execução, o token do Gateway é criado no Cofre do Windows e o HUD faz login local automaticamente. Abra **🔑 Chaves & Provedores**, salve cada chave Groq, Gemini, SambaNova Cloud ou OpenRouter e use **Testar Conexão** para validá-la. As chaves salvas habilitam os provedores para o fallback automático. Para uso local, inicie o Ollama e confirme que o modelo necessário está instalado (por exemplo, `ollama pull llama3.1:8b`); não é necessária uma chave de nuvem para usar os provedores locais.
 
 Para gerar o executável localmente, clone o repositório, instale as dependências com `python -m pip install -r requirements.txt` e execute `.\scripts\build_exe.ps1` no PowerShell.
 
@@ -218,7 +219,7 @@ Para iniciar o servidor de desenvolvimento localmente com Uvicorn:
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Abra `http://127.0.0.1:8000/ui` para usar o painel visual local; `/` redireciona para a mesma interface. A página é HTML/CSS/JavaScript autocontida e não requer Node/npm. O token do Gateway pode ser mantido no `localStorage` do navegador; a seção **Configurações de Chaves** salva o token e as chaves Groq/Gemini no Windows Credential Manager via `keyring`. O painel mostra apenas o estado configurado, nunca os valores. Quando o token já estiver no cofre, o HUD local pode iniciar uma sessão autenticada com cookie `HttpOnly`, `SameSite=Strict`; as APIs continuam protegidas. As variáveis de ambiente e `.env` são fallback, não são gravadas pelo aplicativo. Mantenha o servidor vinculado a loopback ao usar essa interface.
+Abra `http://127.0.0.1:8000/ui` para usar o painel visual local; `/` redireciona para a mesma interface. A página é HTML/CSS/JavaScript autocontida e não requer Node/npm. O token do Gateway pode ser mantido no `localStorage` do navegador; a seção **Chaves & Provedores** salva o token e as chaves cloud suportadas no Windows Credential Manager via `keyring`. O painel mostra apenas o estado configurado, nunca os valores. Quando o token já estiver no cofre, o HUD local pode iniciar uma sessão autenticada com cookie `HttpOnly`, `SameSite=Strict`; as APIs continuam protegidas. As variáveis de ambiente e `.env` são fallback, não são gravadas pelo aplicativo. Mantenha o servidor vinculado a loopback ao usar essa interface.
 
 No **HUD ULTRON**, o canvas central desenha anéis e ondas radiais reativos ao espectro real (`AudioContext`/`AnalyserNode`, FFT 128) do áudio reproduzido e da entrada do microfone. Speech Synthesis e repouso usam modulação visual sintética; o estado informa “AGUARDANDO COMANDO”, “ESCUTANDO VOCÊ...”, “ANALISANDO NO ROTEADOR...”, “EXECUTANDO FERRAMENTA LOCAL...” ou “ULTRON FALANDO...”. **Falar com ULTRON** inicia/para a captura; **Interromper Fala** cancela imediatamente áudio MP3 ou síntese do navegador. O HUD mostra provedor, cotas, fatos aprovados e ações pendentes de confirmação.
 
