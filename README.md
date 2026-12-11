@@ -196,6 +196,8 @@ Quando uma versão for publicada, os arquivos distribuídos estarão na página 
 
 ### Correções deste ciclo e atualização segura
 
+O histórico técnico desta release está em [CHANGELOG_RELEASE.md](./CHANGELOG_RELEASE.md).
+
 Este ciclo corrige três causas de falhas de inicialização e roteamento:
 
 1. **Gateway vazio após reabrir o aplicativo:** a interface não iniciava automaticamente o `POST /settings/keys/auto-login` local e o estado do navegador podia divergir do Gerenciador de Credenciais do Windows (`keyring`). Agora o HUD recupera o token local no carregamento e sincroniza o campo **GATE**, o modal **Chaves & Provedores** e o `Authorization: Bearer` das chamadas seguintes.
