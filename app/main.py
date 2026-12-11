@@ -133,7 +133,6 @@ from tools.windows_automation import get_system_telemetry
 
 PROJECT_ROOT = resource_root()
 USER_DATA_ROOT = user_data_root()
-UI_FILE = resource_path("app", "ui", "index.html")
 logger = logging.getLogger(__name__)
 telemetry_store = TelemetryStore(
     data_path("telemetry.sqlite3"),
@@ -156,8 +155,12 @@ class SettingsKeysUpdate(BaseModel):
     regenerate_gateway_token: bool = False
     groq_api_key: str | None = None
     gemini_api_key: str | None = None
+    cerebras_api_key: str | None = None
+    openrouter_api_key: str | None = None
     GROQ_API_KEY: str | None = None
     GEMINI_API_KEY: str | None = None
+    CEREBRAS_API_KEY: str | None = None
+    OPENROUTER_API_KEY: str | None = None
 
     @model_validator(mode="after")
     def require_at_least_one_secret(self) -> "SettingsKeysUpdate":
@@ -173,6 +176,18 @@ class SettingsKeysUpdate(BaseModel):
             and self.gemini_api_key != self.GEMINI_API_KEY
         ):
             raise ValueError("Provide only one value for the Gemini credential.")
+        if (
+            self.cerebras_api_key is not None
+            and self.CEREBRAS_API_KEY is not None
+            and self.cerebras_api_key != self.CEREBRAS_API_KEY
+        ):
+            raise ValueError("Provide only one value for the Cerebras credential.")
+        if (
+            self.openrouter_api_key is not None
+            and self.OPENROUTER_API_KEY is not None
+            and self.openrouter_api_key != self.OPENROUTER_API_KEY
+        ):
+            raise ValueError("Provide only one value for the OpenRouter credential.")
         if self.regenerate_gateway_token and self.gateway_token is not None:
             raise ValueError("A gateway token cannot be supplied and regenerated together.")
         if (
@@ -181,6 +196,10 @@ class SettingsKeysUpdate(BaseModel):
             and self.GROQ_API_KEY is None
             and self.gemini_api_key is None
             and self.GEMINI_API_KEY is None
+            and self.cerebras_api_key is None
+            and self.CEREBRAS_API_KEY is None
+            and self.openrouter_api_key is None
+            and self.OPENROUTER_API_KEY is None
             and not self.regenerate_gateway_token
         ):
             raise ValueError("Provide at least one credential to save.")
@@ -190,7 +209,14 @@ class SettingsKeysUpdate(BaseModel):
 class SettingsKeysTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["gateway", "groq", "gemini", "ollama"]
+    provider: Literal[
+        "gateway",
+        "groq",
+        "gemini",
+        "cerebras",
+        "openrouter",
+        "ollama",
+    ]
     api_key: str | None = Field(default=None, max_length=4096)
 
 
@@ -205,6 +231,8 @@ def _settings_keys_status() -> dict[str, bool]:
         "gateway_token": secret_is_configured("gateway_token"),
         "GROQ_API_KEY": secret_is_configured("GROQ_API_KEY"),
         "GEMINI_API_KEY": secret_is_configured("GEMINI_API_KEY"),
+        "CEREBRAS_API_KEY": secret_is_configured("CEREBRAS_API_KEY"),
+        "OPENROUTER_API_KEY": secret_is_configured("OPENROUTER_API_KEY"),
     }
 
 
@@ -323,6 +351,8 @@ def _api_settings_keys(
         "gateway_token": "gateway_token",
         "groq_api_key": "GROQ_API_KEY",
         "gemini_api_key": "GEMINI_API_KEY",
+        "cerebras_api_key": "CEREBRAS_API_KEY",
+        "openrouter_api_key": "OPENROUTER_API_KEY",
     }
     keys: dict[str, Any] = {}
     for public_name, account_name in key_names.items():
@@ -387,9 +417,21 @@ def _save_settings_keys(
         if body.gemini_api_key is not None
         else body.GEMINI_API_KEY
     )
+    cerebras_key = (
+        body.cerebras_api_key
+        if body.cerebras_api_key is not None
+        else body.CEREBRAS_API_KEY
+    )
+    openrouter_key = (
+        body.openrouter_api_key
+        if body.openrouter_api_key is not None
+        else body.OPENROUTER_API_KEY
+    )
     credentials = (
         ("GROQ_API_KEY", groq_key),
         ("GEMINI_API_KEY", gemini_key),
+        ("CEREBRAS_API_KEY", cerebras_key),
+        ("OPENROUTER_API_KEY", openrouter_key),
         ("gateway_token", gateway_token),
     )
     try:
@@ -708,7 +750,10 @@ def dashboard_root() -> RedirectResponse:
 
 @app.get("/ui", include_in_schema=False)
 def dashboard_ui() -> FileResponse:
-    return FileResponse(UI_FILE, media_type="text/html")
+    return FileResponse(
+        resource_path("app", "ui", "index.html"),
+        media_type="text/html",
+    )
 
 
 @app.get("/system/telemetry")
@@ -757,7 +802,7 @@ def rag_status() -> dict[str, int]:
 
 
 @app.post("/settings/keys/auto-login")
-def settings_keys_auto_login(request: Request, response: Response) -> dict[str, bool]:
+def settings_keys_auto_login(request: Request, response: Response) -> dict[str, Any]:
     if not is_same_origin_loopback_request(request):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -773,7 +818,7 @@ def settings_keys_auto_login(request: Request, response: Response) -> dict[str, 
         samesite="strict",
         path="/",
     )
-    return {"authenticated": True}
+    return {"authenticated": True, "token": token}
 
 
 @app.get("/settings/keys/status")
@@ -854,9 +899,12 @@ def _test_settings_key(body: SettingsKeysTestRequest) -> dict[str, Any]:
             "latency_ms": result["latency_ms"],
         }
 
-    account_name = (
-        "GROQ_API_KEY" if body.provider == "groq" else "GEMINI_API_KEY"
-    )
+    account_name = {
+        "groq": "GROQ_API_KEY",
+        "gemini": "GEMINI_API_KEY",
+        "cerebras": "CEREBRAS_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+    }[body.provider]
     api_key = (body.api_key or get_secret(account_name) or "").strip()
     if not api_key:
         return _connection_test_result(
@@ -866,12 +914,18 @@ def _test_settings_key(body: SettingsKeysTestRequest) -> dict[str, Any]:
             started_at,
         )
 
-    if body.provider == "groq":
-        url = "https://api.groq.com/openai/v1/models"
-        headers = {"Authorization": f"Bearer {api_key}"}
-    else:
-        url = "https://generativelanguage.googleapis.com/v1beta/models"
-        headers = {"x-goog-api-key": api_key}
+    provider_urls = {
+        "groq": "https://api.groq.com/openai/v1/models",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta/models",
+        "cerebras": "https://api.cerebras.ai/v1/models",
+        "openrouter": "https://openrouter.ai/api/v1/models",
+    }
+    url = provider_urls[body.provider]
+    headers = (
+        {"x-goog-api-key": api_key}
+        if body.provider == "gemini"
+        else {"Authorization": f"Bearer {api_key}"}
+    )
     try:
         response = httpx.get(url, headers=headers, timeout=8.0)
     except httpx.TimeoutException:
@@ -1484,7 +1538,10 @@ def _build_completion_options(
         "messages": messages,
         "api_base": target.base_url,
         "stream": body.stream,
+        "timeout": 60.0,
     }
+    if target.provider == "ollama":
+        options["extra_body"] = {"options": {"num_gpu": 0}}
     api_key = provider_api_key(provider_config)
     if api_key is not None:
         options["api_key"] = api_key
@@ -1510,6 +1567,40 @@ def _build_completion_options(
     if body.stream_options is not None and body.stream:
         options["stream_options"] = body.stream_options.model_dump(exclude_none=True)
     return options
+
+
+def _call_provider_completion(
+    body: ChatCompletionRequest,
+    candidate: ProviderCandidate,
+    messages: list[dict[str, Any]],
+    config: ModelsConfig,
+) -> Any:
+    provider_config = config.providers[candidate.name]
+    try:
+        return litellm.completion(
+            **_build_completion_options(
+                body,
+                candidate,
+                messages,
+                provider_config,
+            )
+        )
+    except Exception as exc:
+        safe_message = str(exc)
+        api_key = provider_api_key(provider_config)
+        if api_key:
+            safe_message = safe_message.replace(api_key, "[REDACTED]")
+        for message in messages:
+            content = message.get("content")
+            if isinstance(content, str) and content:
+                safe_message = safe_message.replace(content, "[REDACTED]")
+        logger.warning(
+            "Provider %s failed (%s): %s",
+            candidate.name,
+            type(exc).__name__,
+            safe_message,
+        )
+        raise
 
 
 @app.post("/v1/chat/completions", response_model=None)
@@ -1568,13 +1659,11 @@ def create_chat_completion(
     try:
         result = invoke_gateway_candidates(
             available_candidates,
-            lambda candidate: litellm.completion(
-                **_build_completion_options(
-                    body,
-                    candidate,
-                    messages,
-                    config.providers[candidate.name],
-                )
+            lambda candidate: _call_provider_completion(
+                body,
+                candidate,
+                messages,
+                config,
             ),
             config,
             provider_health_registry,

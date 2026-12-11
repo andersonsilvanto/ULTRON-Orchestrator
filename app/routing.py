@@ -80,6 +80,7 @@ def eligible_candidates(
         if (
             provider is not None
             and provider.enabled
+            and provider.privacy_policy_approved
             and provider_credentials_available(provider)
             and (
                 data_class != "private"

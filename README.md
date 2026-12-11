@@ -194,6 +194,18 @@ O instalador é compilado automaticamente quando o Inno Setup 6 (`ISCC.exe`) est
 
 Quando uma versão for publicada, os arquivos distribuídos estarão na página [Releases do GitHub](https://github.com/andersonsilvanto/ULTRON-Orchestrator/releases). Na primeira inicialização, o token local é criado no Gerenciador de Credenciais do Windows e o HUD abre sem exigir uma chave externa. Use **🔑 Chaves & Provedores** para cadastrar e testar chaves Groq/Gemini ou seguir o guia para iniciar Ollama localmente. Os dados e configurações do usuário ficam em `%LOCALAPPDATA%\ULTRON-Orchestrator`; desinstalar o aplicativo não remove essa pasta.
 
+### Correções deste ciclo e atualização segura
+
+Este ciclo corrige três causas de falhas de inicialização e roteamento:
+
+1. **Gateway vazio após reabrir o aplicativo:** a interface não iniciava automaticamente o `POST /settings/keys/auto-login` local e o estado do navegador podia divergir do Gerenciador de Credenciais do Windows (`keyring`). Agora o HUD recupera o token local no carregamento e sincroniza o campo **GATE**, o modal **Chaves & Provedores** e o `Authorization: Bearer` das chamadas seguintes.
+2. **Aliases sem provedor elegível (`model_unavailable`):** os provedores locais podiam iniciar desativados ou sem `privacy_policy_approved`; salvar uma chave de nuvem também não ativava necessariamente esse provedor. Ollama agora vem habilitado e aprovado para as classes de dados configuradas. Ao salvar uma chave de nuvem, o respectivo provedor é habilitado e aprovado na configuração ativa.
+3. **Ollama indisponível e recursos ausentes no executável:** o conector LiteLLM precisa do prefixo de modelo e `base_url` do Ollama corretos; recursos empacotados também precisam ser resolvidos a partir de `_MEIPASS`, em vez do diretório de trabalho. O roteamento agora passa as opções Ollama corretamente, registra falhas de provedor e separa os recursos somente de leitura dos dados graváveis do usuário. O modo CPU evita a falha de memória Vulkan observada no teste real com `llama3.1:8b`.
+
+**Atualizar sem conflito:** feche todas as instâncias do ULTRON antes de atualizar. Para uma instalação anterior feita pelo instalador, execute o novo `Setup-ULTRON-Orchestrator.exe` e mantenha o diretório de instalação existente; o instalador atualiza o mesmo aplicativo. Para a versão portátil, feche o aplicativo e substitua o executável no local onde ele é usado. Não é necessário apagar a pasta `%LOCALAPPDATA%\ULTRON-Orchestrator`: ela mantém as configurações, o estado e os dados do usuário.
+
+**Configurar as chaves uma vez:** na primeira execução, o token do Gateway é criado no Cofre do Windows e o HUD faz login local automaticamente. Abra **🔑 Chaves & Provedores**, salve cada chave Groq, Gemini, Cerebras ou OpenRouter e use **Testar Conexão** para validá-la. As chaves salvas habilitam os provedores para o fallback automático. Para uso local, inicie o Ollama e confirme que o modelo necessário está instalado (por exemplo, `ollama pull llama3.1:8b`); não é necessária uma chave de nuvem para usar os provedores locais.
+
 Para gerar o executável localmente, clone o repositório, instale as dependências com `python -m pip install -r requirements.txt` e execute `.\scripts\build_exe.ps1` no PowerShell.
 
 ## 🏃 Executando a Aplicação

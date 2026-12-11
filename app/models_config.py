@@ -70,7 +70,7 @@ class RagConfig(BaseModel):
         max_length=128,
     )
     ollama_base_url: str = Field(
-        default="http://localhost:11434",
+        default="http://127.0.0.1:11434",
         min_length=1,
         max_length=512,
     )
@@ -124,8 +124,15 @@ def load_models_config(path: Path | None = None) -> ModelsConfig:
     config = ModelsConfig.model_validate(raw_config)
     for provider in config.providers.values():
         if (
-            provider.api_key_env in {"GROQ_API_KEY", "GEMINI_API_KEY"}
+            provider.api_key_env
+            in {
+                "GROQ_API_KEY",
+                "GEMINI_API_KEY",
+                "CEREBRAS_API_KEY",
+                "OPENROUTER_API_KEY",
+            }
             and provider_credentials_available(provider)
         ):
             provider.enabled = True
+            provider.privacy_policy_approved = True
     return config

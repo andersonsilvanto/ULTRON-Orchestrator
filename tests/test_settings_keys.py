@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -32,6 +33,8 @@ def keyring_client(
     monkeypatch.setenv("GATEWAY_API_KEY", GATEWAY_TOKEN)
     monkeypatch.setenv("GROQ_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("CEREBRAS_API_KEY", "")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
     keyring = _MemoryKeyring()
     monkeypatch.setattr(secrets_manager, "_get_backend", lambda: keyring)
     yield TestClient(main.app), keyring
@@ -58,6 +61,8 @@ def test_settings_endpoints_store_credentials_and_return_only_status(
         "gateway_token": True,
         "GROQ_API_KEY": True,
         "GEMINI_API_KEY": True,
+        "CEREBRAS_API_KEY": False,
+        "OPENROUTER_API_KEY": False,
     }
     assert all(value not in response.text for value in secrets_to_save.values())
 
@@ -130,6 +135,8 @@ def test_local_hud_can_bootstrap_keyring_and_use_http_only_auto_login(
     monkeypatch.setenv("GATEWAY_API_KEY", "")
     monkeypatch.setenv("GROQ_API_KEY", "")
     monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("CEREBRAS_API_KEY", "")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
     keyring = _MemoryKeyring()
     monkeypatch.setattr(secrets_manager, "_get_backend", lambda: keyring)
     client = TestClient(
@@ -154,9 +161,11 @@ def test_local_hud_can_bootstrap_keyring_and_use_http_only_auto_login(
     auto_login = client.post("/settings/keys/auto-login", headers=origin)
 
     assert auto_login.status_code == 200
-    assert auto_login.json() == {"authenticated": True}
+    assert auto_login.json() == {
+        "authenticated": True,
+        "token": "first-run-token",
+    }
     assert "httponly" in auto_login.headers["set-cookie"].casefold()
-    assert "first-run-token" not in auto_login.text
 
     status_response = client.get("/settings/keys/status", headers=origin)
     assert status_response.status_code == 200
@@ -164,6 +173,8 @@ def test_local_hud_can_bootstrap_keyring_and_use_http_only_auto_login(
         "gateway_token": True,
         "GROQ_API_KEY": True,
         "GEMINI_API_KEY": False,
+        "CEREBRAS_API_KEY": False,
+        "OPENROUTER_API_KEY": False,
     }
 
 
@@ -187,9 +198,120 @@ def test_auto_login_rejects_non_local_or_cross_origin_requests(
         "/settings/keys/auto-login",
         headers={"Origin": "http://attacker.example"},
     )
+    remote_client = TestClient(
+        main.app,
+        base_url="http://127.0.0.1:8000",
+        client=("192.0.2.10", 50001),
+    )
+    remote_response = remote_client.post(
+        "/settings/keys/auto-login",
+        headers={"Origin": "http://127.0.0.1:8000"},
+    )
 
     assert response.status_code == 403
+    assert remote_response.status_code == 403
     assert "stored-token" not in response.text
+    assert "stored-token" not in remote_response.text
+
+
+def test_auto_login_restores_persisted_token_after_client_restart(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("GATEWAY_API_KEY", "")
+    keyring = _MemoryKeyring()
+    keyring.set_password("ULTRON-Orchestrator", "gateway_token", "persistent-token")
+    monkeypatch.setattr(secrets_manager, "_get_backend", lambda: keyring)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    first_client = TestClient(
+        main.app,
+        base_url="http://127.0.0.1:8000",
+        client=("127.0.0.1", 50000),
+    )
+    first_response = first_client.post(
+        "/settings/keys/auto-login",
+        headers=origin,
+    )
+    first_client.close()
+
+    restarted_client = TestClient(
+        main.app,
+        base_url="http://127.0.0.1:8000",
+        client=("127.0.0.1", 50001),
+    )
+    auto_login = restarted_client.post(
+        "/settings/keys/auto-login",
+        headers=origin,
+    )
+    auth_headers = {
+        **origin,
+        "Authorization": f"Bearer {auto_login.json()['token']}",
+    }
+    monkeypatch.setattr(
+        main,
+        "_probe_ollama",
+        lambda config: {
+            "configured": True,
+            "connected": True,
+            "status": "ok",
+            "message": "Ollama ativo.",
+            "latency_ms": 1.0,
+            "models": ["llama3.1:8b"],
+        },
+    )
+    monkeypatch.setattr(
+        main.litellm,
+        "completion",
+        Mock(
+            return_value={
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "authenticated"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        main,
+        "telemetry_store",
+        main.TelemetryStore(tmp_path / "telemetry.sqlite3", allowed_root=tmp_path),
+    )
+    monkeypatch.setattr(
+        main,
+        "provider_health_registry",
+        main.ProviderHealthRegistry(main.ResilienceSettings()),
+    )
+    monkeypatch.setattr(main, "provider_quota_manager", main.ProviderQuotaManager())
+
+    health = restarted_client.get("/health", headers=auth_headers)
+    keys = restarted_client.get("/api/settings/keys", headers=auth_headers)
+    chat = restarted_client.post(
+        "/v1/chat/completions",
+        headers={**auth_headers, "X-Data-Class": "public"},
+        json={
+            "model": "local",
+            "messages": [{"role": "user", "content": "hello"}],
+        },
+    )
+    authorized = restarted_client.get(
+        "/settings/keys/status",
+        headers=auth_headers,
+    )
+
+    assert first_response.status_code == 200
+    assert auto_login.status_code == 200
+    assert auto_login.json() == {
+        "authenticated": True,
+        "token": "persistent-token",
+    }
+    assert health.status_code == 200
+    assert keys.status_code == 200
+    assert chat.status_code == 200
+    assert chat.json()["choices"][0]["message"]["content"] == "authenticated"
+    assert authorized.status_code == 200
+    assert authorized.json()["gateway_token"] is True
 
 
 def test_server_startup_generates_gateway_token_in_keyring(
@@ -300,6 +422,39 @@ def test_api_settings_save_reloads_and_activates_gemini_provider(
     )
     assert main.load_models_config().providers["gemini_flash"].enabled is True
     assert "gemini-api-secret" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("field", "account", "provider_name"),
+    [
+        ("groq_api_key", "GROQ_API_KEY", "groq_llama"),
+        ("gemini_api_key", "GEMINI_API_KEY", "gemini_flash"),
+        ("cerebras_api_key", "CEREBRAS_API_KEY", "cerebras_llama"),
+        ("openrouter_api_key", "OPENROUTER_API_KEY", "openrouter_llama"),
+    ],
+)
+def test_saving_cloud_key_enables_and_approves_provider(
+    keyring_client: tuple[TestClient, _MemoryKeyring],
+    field: str,
+    account: str,
+    provider_name: str,
+) -> None:
+    client, keyring = keyring_client
+    keyring.set_password("ULTRON-Orchestrator", "gateway_token", GATEWAY_TOKEN)
+    key = f"{provider_name}-test-secret"
+
+    response = client.post(
+        "/api/settings/keys",
+        headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        json={field: key},
+    )
+
+    provider = main.load_models_config().providers[provider_name]
+    assert response.status_code == 200
+    assert keyring.get_password("ULTRON-Orchestrator", account) == key
+    assert provider.enabled is True
+    assert provider.privacy_policy_approved is True
+    assert key not in response.text
 
 
 def test_api_settings_can_regenerate_gateway_token(

@@ -43,6 +43,7 @@ def _config() -> ModelsConfig:
                 tier="T1",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
                 rpm_limit=2,
                 rpd_limit=10,
             ),
@@ -54,6 +55,7 @@ def _config() -> ModelsConfig:
                 tier="T1",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
             "ollama_local": ProviderConfig(
                 provider="ollama",
@@ -62,6 +64,7 @@ def _config() -> ModelsConfig:
                 tier="T3",
                 data_classes=["public", "internal", "private"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
         },
     )
@@ -137,11 +140,17 @@ def test_ui_and_root_redirect_load_without_exposing_gateway_secret(
     assert 'sessionStorage.setItem(HUD_SESSION_KEY' in ui.text
     assert "key-settings-form" in ui.text
     assert "/settings/keys/auto-login" in ui.text
+    assert 'typeof result.token !== "string"' in ui.text
+    assert "syncGatewayToken(result.token)" in ui.text
+    assert "syncGatewayToken(value)" in ui.text
+    assert "const token = await autoLoginGateway()" in ui.text
     assert 'id="key-provider-open"' in ui.text
     assert 'id="provider-settings-dialog"' in ui.text
     assert 'id="welcome-dialog"' in ui.text
     assert "Groq API Key (Gratuita)" in ui.text
     assert "Gemini API Key (Gratuita)" in ui.text
+    assert "Cerebras API Key (Gratuita)" in ui.text
+    assert "OpenRouter API Key (Gratuita)" in ui.text
     assert "Ollama Local (Sem Chave)" in ui.text
     assert "/api/settings/keys?reveal=true" in ui.text
     assert "/api/settings/keys/test" in ui.text

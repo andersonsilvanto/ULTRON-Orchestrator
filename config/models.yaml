@@ -3,12 +3,14 @@ aliases:
     min_tier: T1
     candidates:
     - groq_llama
+    - gemini_flash
     - cerebras_llama
     - openrouter_llama
   rapido:
     min_tier: T2
     candidates:
     - groq_llama
+    - gemini_flash
     - cerebras_llama
     - openrouter_llama
   local:
@@ -20,6 +22,7 @@ aliases:
     min_tier: T3
     candidates:
     - groq_llama
+    - gemini_flash
     - ollama_llama
     - ollama_qwen_coder
     - cerebras_llama
@@ -28,6 +31,7 @@ aliases:
     min_tier: T3
     candidates:
     - groq_llama
+    - gemini_flash
     - ollama_llama
     - ollama_qwen_coder
     - cerebras_llama
@@ -35,7 +39,7 @@ aliases:
 rag:
   enabled: true
   embedding_model: nomic-embed-text
-  ollama_base_url: http://localhost:11434
+  ollama_base_url: http://127.0.0.1:11434
 providers:
   gemini_flash:
     provider: gemini
@@ -89,6 +93,7 @@ providers:
     - internal
     - private
     enabled: true
+    privacy_policy_approved: true
   ollama_llama:
     provider: ollama
     model: llama3.1:8b
@@ -103,4 +108,4 @@ providers:
     rpd_limit: 1000
     max_tokens_per_request: 4096
     last_validated: null
-    privacy_policy_approved: false
+    privacy_policy_approved: true

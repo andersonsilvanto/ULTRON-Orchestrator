@@ -58,6 +58,7 @@ def _config(
                 tier="T1",
                 data_classes=allowed_classes,
                 enabled=True,
+                privacy_policy_approved=True,
             ),
             "coder": ProviderConfig(
                 provider="openai",
@@ -66,6 +67,7 @@ def _config(
                 tier="T2",
                 data_classes=allowed_classes,
                 enabled=True,
+                privacy_policy_approved=True,
             ),
             "local": ProviderConfig(
                 provider="ollama",
@@ -74,6 +76,7 @@ def _config(
                 tier="T3",
                 data_classes=["private"] if private_providers else ["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
             "cloud": ProviderConfig(
                 provider="openai",
@@ -82,6 +85,7 @@ def _config(
                 tier="T1",
                 data_classes=["private"] if private_providers else ["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
         },
     )

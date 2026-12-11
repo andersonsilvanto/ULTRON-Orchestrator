@@ -71,6 +71,7 @@ def _configured_provider(
         tier=tier,
         data_classes=data_classes,
         enabled=enabled,
+        privacy_policy_approved=True,
     )
 
 

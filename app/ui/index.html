@@ -499,6 +499,40 @@
           </section>
           <section class="provider-key-card">
             <div class="key-card-heading">
+              <h3>Cerebras API Key (Gratuita)</h3>
+              <span id="key-status-cerebras" class="badge">Verificando</span>
+            </div>
+            <p id="key-mask-cerebras" class="muted">Chave para modelos Cerebras.</p>
+            <label for="vault-cerebras-key">API key
+              <input id="vault-cerebras-key" type="password" autocomplete="new-password" maxlength="4096">
+            </label>
+            <div class="key-card-actions">
+              <button type="button" class="secondary" data-toggle-key="cerebras_api_key">Mostrar</button>
+              <button type="button" class="secondary" data-copy-key="cerebras_api_key">Copiar</button>
+              <button type="button" data-save-key="cerebras_api_key">Salvar</button>
+              <button type="button" class="secondary" data-test-provider="cerebras">Testar Conexão</button>
+            </div>
+            <p id="connection-cerebras" class="status-line key-card-status" role="status"></p>
+          </section>
+          <section class="provider-key-card">
+            <div class="key-card-heading">
+              <h3>OpenRouter API Key (Gratuita)</h3>
+              <span id="key-status-openrouter" class="badge">Verificando</span>
+            </div>
+            <p id="key-mask-openrouter" class="muted">Chave para modelos OpenRouter.</p>
+            <label for="vault-openrouter-key">API key
+              <input id="vault-openrouter-key" type="password" autocomplete="new-password" maxlength="4096">
+            </label>
+            <div class="key-card-actions">
+              <button type="button" class="secondary" data-toggle-key="openrouter_api_key">Mostrar</button>
+              <button type="button" class="secondary" data-copy-key="openrouter_api_key">Copiar</button>
+              <button type="button" data-save-key="openrouter_api_key">Salvar</button>
+              <button type="button" class="secondary" data-test-provider="openrouter">Testar Conexão</button>
+            </div>
+            <p id="connection-openrouter" class="status-line key-card-status" role="status"></p>
+          </section>
+          <section class="provider-key-card">
+            <div class="key-card-heading">
               <h3>Ollama Local (Sem Chave)</h3>
               <span id="key-status-ollama" class="badge">Verificando</span>
             </div>
@@ -554,28 +588,23 @@
 
     function showStoredKeyHint() {
       keyHint.textContent = savedKey()
-        ? "Token salvo neste navegador. Use Configurações de Chaves para guardá-lo no cofre do sistema."
-        : "O token pode ser salvo neste navegador ou no cofre do sistema.";
+        ? "Token autenticado e sincronizado com o cofre do Windows."
+        : "O token é recuperado do cofre do Windows ao iniciar.";
     }
 
     keyInput.value = savedKey();
     showStoredKeyHint();
     saveKeyButton.addEventListener("click", () => {
       const value = keyInput.value.trim();
-      if (value) {
-        localStorage.setItem(STORAGE_KEY, value);
-      } else {
-        localStorage.removeItem(STORAGE_KEY);
+      if (!value) {
+        setStatus(
+          document.getElementById("monitor-status"),
+          "Informe o token antes de salvá-lo no cofre do Windows.",
+          "error",
+        );
+        return;
       }
-      keyInput.value = savedKey();
-      showStoredKeyHint();
-      setStatus(document.getElementById("monitor-status"), "Token local atualizado.", "success");
-      if (savedKey()) {
-        loadHudHistory();
-        refreshHudStatus();
-        startHudTelemetryPolling();
-        void refreshProviderStatus();
-      }
+      void saveProviderKey("gateway_token", value);
     });
 
     async function authorizedFetch(path, options = {}) {
@@ -1190,13 +1219,44 @@
       gateway_token: document.getElementById("vault-gateway-token"),
       groq_api_key: document.getElementById("vault-groq-key"),
       gemini_api_key: document.getElementById("vault-gemini-key"),
+      cerebras_api_key: document.getElementById("vault-cerebras-key"),
+      openrouter_api_key: document.getElementById("vault-openrouter-key"),
     };
     const keyCardNames = {
       gateway_token: "gateway",
       groq_api_key: "groq",
       gemini_api_key: "gemini",
+      cerebras_api_key: "cerebras",
+      openrouter_api_key: "openrouter",
     };
     const providerWelcomeDismissedKey = "ultron.providerWelcomeDismissed";
+
+    function syncGatewayToken(value) {
+      localStorage.setItem(STORAGE_KEY, value);
+      keyInput.value = value;
+      keyInputs.gateway_token.value = value;
+      showStoredKeyHint();
+    }
+
+    async function autoLoginGateway() {
+      const response = await fetch("/settings/keys/auto-login", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (
+        !response.ok
+        || !result.authenticated
+        || typeof result.token !== "string"
+        || !result.token
+      ) {
+        throw new Error(
+          result.detail || `Falha no auto-login do Gateway (HTTP ${response.status}).`,
+        );
+      }
+      syncGatewayToken(result.token);
+      return result.token;
+    }
 
     function showWelcomeGuide() {
       if (!welcomeDialog.open && !sessionStorage.getItem(providerWelcomeDismissedKey)) {
@@ -1271,6 +1331,9 @@
       if (!value) {
         throw new Error("Este valor não está salvo no Keyring deste usuário.");
       }
+      if (keyName === "gateway_token") {
+        syncGatewayToken(value);
+      }
       return value;
     }
 
@@ -1340,12 +1403,11 @@
           body: JSON.stringify(payload),
         });
         if (keyName === "gateway_token") {
-          localStorage.setItem(STORAGE_KEY, value);
-          keyInput.value = value;
-          showStoredKeyHint();
+          syncGatewayToken(value);
           startHudTelemetryPolling();
+        } else {
+          input.value = "";
         }
-        input.value = "";
         input.type = "password";
         await refreshProviderStatus({ showWelcome: false });
         setStatus(
@@ -1381,13 +1443,10 @@
           method: "POST",
           body: JSON.stringify({ regenerate_gateway_token: true }),
         });
-        const token = await revealKeyValue("gateway_token");
+        const token = await autoLoginGateway();
         keyInputs.gateway_token.value = token;
         keyInputs.gateway_token.type = "text";
         document.querySelector('[data-toggle-key="gateway_token"]').textContent = "Ocultar";
-        localStorage.setItem(STORAGE_KEY, token);
-        keyInput.value = token;
-        showStoredKeyHint();
         await refreshProviderStatus({ showWelcome: false });
         setStatus(
           document.getElementById("connection-gateway"),
@@ -1410,6 +1469,8 @@
           gateway: "gateway_token",
           groq: "groq_api_key",
           gemini: "gemini_api_key",
+          cerebras: "cerebras_api_key",
+          openrouter: "openrouter_api_key",
         }[provider];
         const payload = { provider };
         if (keyName && keyInputs[keyName].value.trim()) {
@@ -1446,30 +1507,13 @@
     document.getElementById("welcome-configure-keys").addEventListener("click", openProviderSettings);
 
     async function initializeGatewaySession() {
+      try {
+        await autoLoginGateway();
+      } catch (error) {
+        document.getElementById("hud-status").textContent =
+          `O Gateway local está iniciando a configuração: ${error.message}`;
+      }
       if (!savedKey()) {
-        try {
-          const response = await fetch("/settings/keys/auto-login", {
-            method: "POST",
-            credentials: "same-origin",
-          });
-          if (response.ok) {
-            const result = await response.json();
-            if (result.authenticated) {
-              await Promise.all([
-                loadHudHistory(),
-                refreshHudStatus(),
-                refreshHudSystemTelemetry(),
-                refreshProviderStatus(),
-                refreshRagStatus(),
-              ]);
-              startHudTelemetryPolling();
-              return;
-            }
-          }
-        } catch (error) {
-          document.getElementById("hud-status").textContent =
-            `O Gateway local está iniciando a configuração: ${error.message}`;
-        }
         const status = await refreshProviderStatus();
         if (!status || !status.active_engine) showWelcomeGuide();
         return;

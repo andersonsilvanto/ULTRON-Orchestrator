@@ -52,6 +52,7 @@ def _config(
                 tier=tier,
                 data_classes=data_classes or ["public", "internal"],
                 enabled=True,
+                privacy_policy_approved=True,
             )
         },
     )
@@ -257,6 +258,7 @@ def test_gate1_enforces_task_minimum_tier(tmp_path: Path) -> None:
                 tier="T2",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
             "tier1": ProviderConfig(
                 provider="openai",
@@ -265,6 +267,7 @@ def test_gate1_enforces_task_minimum_tier(tmp_path: Path) -> None:
                 tier="T1",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
         },
     )

@@ -28,6 +28,7 @@ def _config() -> ModelsConfig:
                 tier="T3",
                 data_classes=["public", "internal", "private"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
         },
         rag=RagConfig(enabled=True),

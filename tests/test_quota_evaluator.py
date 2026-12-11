@@ -73,6 +73,7 @@ def _provider(
         tier=tier,
         data_classes=["public"],
         enabled=True,
+        privacy_policy_approved=True,
         rpm_limit=rpm_limit,
         rpd_limit=rpd_limit,
         max_tokens_per_request=max_tokens_per_request,

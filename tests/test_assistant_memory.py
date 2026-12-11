@@ -54,6 +54,7 @@ def _config() -> ModelsConfig:
                 tier="T1",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
                 max_tokens_per_request=2048,
             ),
             "ollama": ProviderConfig(
@@ -63,6 +64,7 @@ def _config() -> ModelsConfig:
                 tier="T3",
                 data_classes=["public", "internal", "private"],
                 enabled=True,
+                privacy_policy_approved=True,
                 max_tokens_per_request=2048,
             ),
         },

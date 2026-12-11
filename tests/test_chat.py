@@ -163,6 +163,7 @@ def test_streaming_rejects_candidate_below_minimum_tier_before_provider(
                 tier="T3",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             )
         },
     )
@@ -214,6 +215,10 @@ def test_chat_calls_litellm_with_local_model_and_no_streaming(
     assert completion.call_args.kwargs["model"] == "ollama/llama3.1:8b"
     assert completion.call_args.kwargs["stream"] is False
     assert completion.call_args.kwargs["api_base"] == "http://127.0.0.1:11434"
+    assert completion.call_args.kwargs["timeout"] == 60.0
+    assert completion.call_args.kwargs["extra_body"] == {
+        "options": {"num_gpu": 0},
+    }
 
 
 def test_chat_accepts_single_text_content_part(
@@ -469,6 +474,108 @@ def test_cloud_providers_are_skipped_when_api_keys_are_missing(
     assert error.value.status_code == 503
 
 
+def test_saved_cloud_keys_and_local_ollama_cover_every_public_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cloud_keys = {
+        "GROQ_API_KEY",
+        "GEMINI_API_KEY",
+        "CEREBRAS_API_KEY",
+        "OPENROUTER_API_KEY",
+    }
+    for key in cloud_keys:
+        monkeypatch.setenv(key, f"{key.lower()}-test-secret")
+
+    config = load_models_config()
+
+    for provider_name in (
+        "groq_llama",
+        "gemini_flash",
+        "cerebras_llama",
+        "openrouter_llama",
+    ):
+        provider = config.providers[provider_name]
+        assert provider.enabled is True
+        assert provider.privacy_policy_approved is True
+    for alias in ("local", "rapido", "raciocinio", "assistente", "jarvis"):
+        assert eligible_candidates(config, alias, "public")
+        assert eligible_candidates(config, alias, "internal")
+    assert [
+        candidate.name
+        for candidate in eligible_candidates(config, "local", "private")
+    ] == ["ollama_llama", "ollama_qwen_coder"]
+    completion = Mock(
+        return_value={
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": "ready"},
+                    "finish_reason": "stop",
+                }
+            ]
+        }
+    )
+    monkeypatch.setattr("app.main.litellm.completion", completion)
+    for alias in ("local", "rapido", "raciocinio", "assistente", "jarvis"):
+        response = client.post(
+            "/v1/chat/completions",
+            headers={**AUTH_HEADERS, "X-Data-Class": "public"},
+            json={
+                "model": alias,
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["choices"][0]["message"]["content"] == "ready"
+        assert response.json().get("error", {}).get("code") not in {
+            "model_unavailable",
+            "provider_unavailable",
+        }
+
+
+def test_chat_falls_back_and_logs_provider_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-secret")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-secret")
+    monkeypatch.setenv("CEREBRAS_API_KEY", "")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    config = load_models_config()
+    completion = Mock(
+        side_effect=[
+            ConnectionError("simulated provider outage"),
+            {
+                "choices": [
+                    {
+                        "message": {"role": "assistant", "content": "fallback"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        ]
+    )
+    monkeypatch.setattr("app.main.litellm.completion", completion)
+    app.dependency_overrides[load_models_config] = lambda: config
+
+    try:
+        response = client.post(
+            "/v1/chat/completions",
+            headers={**AUTH_HEADERS, "X-Data-Class": "public"},
+            json={
+                **CHAT_BODY,
+                "model": "rapido",
+            },
+        )
+    finally:
+        app.dependency_overrides.pop(load_models_config, None)
+
+    assert response.status_code == 200
+    assert response.headers["X-Provider-Name"] == "gemini"
+    assert completion.call_count == 2
+    assert "simulated provider outage" in caplog.text
+    assert "groq-test-secret" not in caplog.text
+
+
 def test_private_data_cannot_route_to_remote_provider() -> None:
     config = ModelsConfig(
         aliases={"local": AliasConfig(min_tier="T3", candidates=["remote"])},
@@ -480,6 +587,7 @@ def test_private_data_cannot_route_to_remote_provider() -> None:
                 tier="T1",
                 data_classes=["private"],
                 enabled=True,
+                privacy_policy_approved=True,
             )
         },
     )
@@ -501,6 +609,7 @@ def test_private_data_rejects_non_loopback_ollama_endpoint() -> None:
                 tier="T3",
                 data_classes=["private"],
                 enabled=True,
+                privacy_policy_approved=True,
             )
         },
     )
@@ -538,6 +647,7 @@ def test_private_request_never_calls_remote_provider(
                 tier="T1",
                 data_classes=["public", "private"],
                 enabled=True,
+                privacy_policy_approved=True,
             )
         },
     )
@@ -578,6 +688,7 @@ def test_private_stream_does_not_fallback_when_ollama_is_unavailable(
                 tier="T3",
                 data_classes=["private"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
             "remote": ProviderConfig(
                 provider="openai",
@@ -586,6 +697,7 @@ def test_private_stream_does_not_fallback_when_ollama_is_unavailable(
                 tier="T1",
                 data_classes=["private"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
         },
     )

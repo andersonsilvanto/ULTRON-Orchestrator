@@ -1,8 +1,9 @@
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app import paths
+from app import main, paths
 
 
 def test_development_paths_keep_resources_and_writable_data_in_project(
@@ -39,6 +40,13 @@ def test_frozen_paths_separate_bundle_resources_and_user_data(
     assert paths.data_path("assistant_memory.sqlite3") == (
         local_app_data / paths.APP_NAME / "data" / "assistant_memory.sqlite3"
     )
+    log_path = paths.user_data_path("logs", "desktop.log")
+    log_path.write_text("frozen-launch-log", encoding="utf-8")
+    assert log_path.read_text(encoding="utf-8") == "frozen-launch-log"
+    assert log_path.is_relative_to(local_app_data)
+    assert not str(log_path).casefold().startswith(
+        str(Path("C:/Program Files")).casefold()
+    )
     assert paths.workspace_root() == local_app_data / paths.APP_NAME / "workspace"
 
     user_config = paths.ensure_models_config_file()
@@ -67,3 +75,30 @@ def test_frozen_models_config_requires_packaged_default(
 
     with pytest.raises(FileNotFoundError, match="packaged default"):
         paths.ensure_models_config_file()
+
+
+@pytest.mark.parametrize("frozen", [False, True])
+def test_ui_and_models_config_are_resolved_from_the_active_resource_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    frozen: bool,
+) -> None:
+    bundle = tmp_path / "bundle"
+    (bundle / "config").mkdir(parents=True)
+    (bundle / "app" / "ui").mkdir(parents=True)
+    (bundle / "config" / "models.yaml").write_text(
+        "aliases: {}\nproviders: {}\n",
+        encoding="utf-8",
+    )
+    ui_file = bundle / "app" / "ui" / "index.html"
+    ui_file.write_text("<html>packaged-dashboard</html>", encoding="utf-8")
+    monkeypatch.setattr(paths.sys, "frozen", frozen, raising=False)
+    monkeypatch.setattr(paths.sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setattr(paths, "project_root", lambda: bundle)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+
+    response = TestClient(main.app).get("/ui")
+
+    assert response.status_code == 200
+    assert "packaged-dashboard" in response.text
+    assert paths.ensure_models_config_file().is_file()

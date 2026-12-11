@@ -81,6 +81,7 @@ def _config() -> ModelsConfig:
                 tier="T1",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
             "coder": ProviderConfig(
                 provider="openai",
@@ -89,6 +90,7 @@ def _config() -> ModelsConfig:
                 tier="T2",
                 data_classes=["public"],
                 enabled=True,
+                privacy_policy_approved=True,
             ),
         },
     )
